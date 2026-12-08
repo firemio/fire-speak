@@ -218,6 +218,9 @@ jobs:
     if: always() && needs.create-release.result == 'success'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.version.outputs.tag }}
@@ -236,4 +239,20 @@ jobs:
             echo "::error::$TAG stays a draft; missing:$missing"
             exit 1
           fi
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -f make_latest=true --jq '.html_url'
+          # Release notes: .github/release-notes/<tag>.md when the release
+          # commit carries one; otherwise the feat / fix / perf commits since
+          # the previous published release (all commits if there are none).
+          notes=".github/release-notes/$TAG.md"
+          if [ -f "$notes" ]; then
+            cp "$notes" body.md
+          else
+            prev=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)
+            range="$GITHUB_SHA"
+            if [ -n "$prev" ] && [ "$prev" != "$TAG" ] && git rev-parse -q --verify "refs/tags/$prev" >/dev/null; then
+              range="$prev..$GITHUB_SHA"
+            fi
+            log=$(git log --no-merges --format='- %s' "$range" | grep -E '^- (feat|fix|perf)(\(|:|!)' || true)
+            [ -n "$log" ] || log=$(git log --no-merges --format='- %s' -n 30 "$range")
+            { echo "## Changes"; echo; echo "$log"; } > body.md
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -f make_latest=true -F body=@body.md --jq '.html_url'

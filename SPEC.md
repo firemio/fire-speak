@@ -1138,3 +1138,4 @@ v0.14 と同じ 8 文・同じ正規化、llama.cpp b12110 Vulkan。処理時間
 - ロケール 12 言語: `stt.fitCohere` / `stt.cohereHint` を Transcribe 2 向けに書き換え、`stt.fitCohereNano` / `stt.cohereNanoHint` を追加。
 - 変えないもの: クラウドの Cohere プリセット(`cohere-transcribe-03-2026`)。互換 API で `cohere-transcribe-2.0` が通るかは API キーが無く未確認。
 - リリースの自動化: main への push で `package.json` の version が変わり、その版のリリースがまだ公開されていなければ、`release.yml` が `v<version>` の下書きリリースを作ってビルドする。最後の `publish` ジョブが、必須アセット(latest.json、Windows x64 の setup.exe、Linux x64 / aarch64 の AppImage と各 .sig)が揃っていることを確かめてから公開する。1 つでも欠ければ下書きのまま、run は失敗になる。windows-arm64 は従来どおり任意。タグの push と手動実行も、同じ `publish` で公開まで進む。
+- リリースノート: `publish` ジョブが公開時に本文を書く。リリースのコミットに `.github/release-notes/vX.Y.Z.md` があればその内容(日本語 → 英語)、無ければ前回の公開リリースからの feat / fix / perf コミットの一覧。
