@@ -1,18 +1,29 @@
 name: release
 
-# Tag-driven release. Push a tag like `v0.3.1` (or run this workflow manually and
-# pass the tag) and every matrix job builds its installers and uploads them to the
-# SAME GitHub release for that tag.
+# Releases start three ways:
+# - automatically (since v0.19.0): a push to main that changes the version in
+#   package.json releases `v<version>` once, if that release is not out yet;
+# - by pushing a tag like `v0.3.1`;
+# - by running this workflow manually with a tag.
+# Every matrix job builds its installers and uploads them to the SAME GitHub
+# release for that tag.
 #
-# The release is created as a DRAFT on purpose: the four jobs finish at different
-# times, and the in-app updater (src-tauri/src/update.rs) reads
-# `releases/latest`, which ignores drafts. Publishing the draft by hand once all
-# assets are attached means users never see a half-uploaded release.
+# The release is created as a DRAFT: the four jobs finish at different times,
+# and the in-app updater (src-tauri/src/update.rs) reads `releases/latest`,
+# which ignores drafts. The `publish` job publishes it only after every build
+# has finished and the required installers, their .sig files and latest.json
+# are all attached, so users never see a half-uploaded release. If anything is
+# missing it stays a draft and the run fails.
 
 on:
   push:
     tags:
       - 'v*'
+    branches:
+      - main
+    paths:
+      - package.json
+      - .github/workflows/release.yml
   workflow_dispatch:
     inputs:
       tag:
@@ -24,16 +35,53 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  group: release-${{ github.event.inputs.tag || (github.ref_type == 'tag' && github.ref_name) || 'main' }}
   cancel-in-progress: false
 
 jobs:
+  # Which tag this run releases, and whether to release at all. On a push to
+  # main it is `v<package.json version>`, skipped when that release is already
+  # published (a commit that touched package.json without a version bump).
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      go: ${{ steps.v.outputs.go }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: v
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          if [ -n "$INPUT_TAG" ]; then
+            tag="$INPUT_TAG"
+          elif [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+          else
+            tag="v$(node -p "require('./package.json').version")"
+          fi
+          go=true
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ]; then
+            draft=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+              --jq ".[] | select(.tag_name == \"$tag\") | .draft" | head -n 1)
+            if [ "$draft" = "false" ]; then
+              echo "$tag is already published; nothing to do"
+              go=false
+            fi
+          fi
+          echo "tag=$tag go=$go"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
   # Create (or reuse) the draft release ONCE, before the matrix starts. When
   # every build job let tauri-action create the release by tag, two jobs that
   # finished at the same moment each created one: v0.9.2 ended up with two
   # releases for the same tag and the Windows installers in an unpublished
   # duplicate. The build jobs now upload to this release by id.
   create-release:
+    needs: version
+    if: needs.version.outputs.go == 'true'
     runs-on: ubuntu-latest
     outputs:
       id: ${{ steps.release.outputs.id }}
@@ -41,13 +89,14 @@ jobs:
       - id: release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+          TAG: ${{ needs.version.outputs.tag }}
         run: |
           id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
             --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n 1)
           if [ -z "$id" ]; then
             id=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$TAG" \
+              -f target_commitish="$GITHUB_SHA" \
               -f name="fire-speak $TAG" \
               -f body='See the assets below to download and install this version.' \
               -F draft=true -F prerelease=false --jq .id)
@@ -57,7 +106,7 @@ jobs:
 
   build:
     name: ${{ matrix.label }}
-    needs: create-release
+    needs: [version, create-release]
     strategy:
       fail-fast: false
       matrix:
@@ -153,7 +202,7 @@ jobs:
           # Upload into the draft created by the create-release job (never
           # create a release here — parallel jobs would race).
           releaseId: ${{ needs.create-release.outputs.id }}
-          tagName: ${{ github.event.inputs.tag || github.ref_name }}
+          tagName: ${{ needs.version.outputs.tag }}
           # latest.json for tauri-plugin-updater. Each matrix job merges its
           # platform entry into the same asset. The installed app came from the
           # NSIS setup.exe, so windows-x86_64 must point at the NSIS bundle,
@@ -161,3 +210,30 @@ jobs:
           uploadUpdaterJson: true
           updaterJsonPreferNsis: true
           args: ${{ matrix.args }}
+
+  # Publish the draft once every build has finished and the required assets
+  # are attached. windows-arm64 is optional (continue-on-error above).
+  publish:
+    needs: [version, create-release, build]
+    if: always() && needs.create-release.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+          ID: ${{ needs.create-release.outputs.id }}
+        run: |
+          v="${TAG#v}"
+          names=$(gh api "repos/$GITHUB_REPOSITORY/releases/$ID/assets" --paginate --jq '.[].name')
+          missing=""
+          for f in latest.json \
+            "fire-speak_${v}_x64-setup.exe" "fire-speak_${v}_x64-setup.exe.sig" \
+            "fire-speak_${v}_amd64.AppImage" "fire-speak_${v}_amd64.AppImage.sig" \
+            "fire-speak_${v}_aarch64.AppImage" "fire-speak_${v}_aarch64.AppImage.sig"; do
+            printf '%s\n' "$names" | grep -qxF "$f" || missing="$missing $f"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::$TAG stays a draft; missing:$missing"
+            exit 1
+          fi
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$ID" -F draft=false -f make_latest=true --jq '.html_url'
