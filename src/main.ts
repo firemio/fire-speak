@@ -772,7 +772,11 @@ const ENGINE_CHOICES: EngineChoice[] = [
   // Voice ja, and on a GPU 1.7x / 2x Parakeet's latency.
   { engine: "haas", name: "Haas-ja v1.0 (speech.cpp)", fit: "stt.fitHaas", err: 1.8, cpu: 0.5, mb: 657, est: true },
   { engine: "reazon", name: "ReazonSpeech v2 (speech.cpp)", fit: "stt.fitReazon", err: 4.5, cpu: 0.6, mb: 662, est: true },
-  { engine: "cohere", name: "Cohere Transcribe 2B", fit: "stt.fitCohere", err: 7.0, cpu: 0.88, mb: 2347 },
+  // Cohere Transcribe 2 (v0.19): measured with Parakeet on a second 8-sentence
+  // set (CER 3.0% vs 2.4%; CPU 0.15 / 0.48 s vs 0.33 s) and scaled to
+  // Parakeet's row here.
+  { engine: "cohere-nano", name: "Cohere Transcribe 2 Nano 0.45B", fit: "stt.fitCohereNano", err: 2.5, cpu: 0.15, mb: 539, est: true },
+  { engine: "cohere", name: "Cohere Transcribe 2 2B", fit: "stt.fitCohere", err: 2.5, cpu: 0.47, mb: 2349, est: true },
   { engine: "qwen", qwenModel: "nemotron", name: "Nemotron 3.5 Transcribe 30B", fit: "stt.fitNemotron", err: 0.0, cpu: 2.02, mb: 19306 },
 ];
 
@@ -1120,18 +1124,20 @@ function wireQwenPanel(): void {
 }
 
 // ---------------------------------------------------------------------------
-// stt section: local CrispASR panel — Parakeet JA / Cohere Transcribe (v0.14)
+// stt section: local CrispASR panel — Parakeet JA / Cohere Transcribe 2 / 2 Nano (v0.14, v0.19)
 // ---------------------------------------------------------------------------
 
 /** Download size of the pinned CrispASR Vulkan build (`crisp::CRISP_TAG`). */
 const CRISP_SERVER_MB = 35;
 
-function isCrispEngine(engine: string): engine is "parakeet" | "cohere" {
-  return engine === "parakeet" || engine === "cohere";
+function isCrispEngine(engine: string): engine is "parakeet" | "cohere" | "cohere-nano" {
+  return engine === "parakeet" || engine === "cohere" || engine === "cohere-nano";
 }
 
 function crispModelLabel(id: string): string {
-  return id === "cohere" ? "Cohere Transcribe 03-2026" : "Parakeet TDT-CTC 0.6B ja";
+  if (id === "cohere") return "Cohere Transcribe 2 (2B)";
+  if (id === "cohere-nano") return "Cohere Transcribe 2 Nano (0.45B)";
+  return "Parakeet TDT-CTC 0.6B ja";
 }
 
 function renderCrispPanel(): void {
@@ -1152,7 +1158,9 @@ function renderCrispPanel(): void {
     const resolved = s.crisp.effective_accel === "gpu" ? "GPU (Vulkan)" : "CPU";
     $("crisp-accel-hint").textContent = `${t("stt.accelDetected", found)} → ${resolved}`;
   }
-  $("crisp-model-hint").textContent = t(engine === "cohere" ? "stt.cohereHint" : "stt.parakeetHint");
+  $("crisp-model-hint").textContent = t(
+    engine === "cohere" ? "stt.cohereHint" : engine === "cohere-nano" ? "stt.cohereNanoHint" : "stt.parakeetHint",
+  );
 
   const host = $("crisp-model-list");
   host.textContent = "";

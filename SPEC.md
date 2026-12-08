@@ -1110,3 +1110,30 @@ v0.14 と同じ 8 文・同じ正規化、llama.cpp b12110 Vulkan。処理時間
 - エンジン比較表の 2 行は、このアプリのベンチ(日本語 8 文)ではまだ測っていない。上流の数値から推定して「≈」付きで表示する: 上流では FLEURS ja の CER が Haas 4.4% / Parakeet 5.0%、Common Voice ja が ReazonSpeech 12.0% / Qwen3-ASR 0.6B 11.9% / Parakeet 7.9%。GPU の遅延は Parakeet の約 1.7 倍 / 2 倍。おすすめ(`recommendedChoice`)は変えない。
 - Tauri コマンド: `speech_download_server()`、`speech_download_model(model)`。進捗イベントの kind は `speech-server`(name `speechcpp`)/ `speech-model`(name はエンジン id)。`setup_status` に `speech`(`CrispStatus` と同じ形)を追加。
 - この環境では Hugging Face に繋がらず、実機での推論は未確認。`speechcpp::tests::live_server`(`#[ignore]`)で、起動済みの `speech serve` に対して確かめられる。
+
+# v0.19.0 追加仕様: Cohere Transcribe 2 / 2 Nano (CrispASR v0.8.57)
+
+- 背景: Cohere が 2026-12-07 に Cohere Transcribe 2(2B)と Transcribe 2 Nano(0.45B)を公開(Apache-2.0、日本語を含む 14 言語、言語の自動判定、単語タイムスタンプ)。CrispASR は同日の v0.8.57 で対応(バックエンド `cohere_v2`、FastConformer + GQA デコーダ)。
+- エンジン(`stt.engine`):
+  - `cohere`: 03-2026 から **Transcribe 2(2B)** に差し替え。`cstr/cohere-transcribe-2.0-GGUF` @2965d845 の `cohere-transcribe-2-q8_0.gguf`(2314MB)。
+  - `cohere-nano`(新規): **Transcribe 2 Nano**。`cstr/cohere-transcribe-2.0-nano-GGUF` @9a191d6b の `cohere-transcribe-2-nano-q8_0.gguf`(504MB)。
+  - SHA-256 は Hugging Face の LFS メタデータの値で、実ファイルのハッシュと一致を確認。
+  - Transcribe 2 を入れ終えたら、03-2026 の旧ファイル `cohere-transcribe-q8_0.gguf`(2.3GB)を消す。
+- CrispASR を v0.8.43 → **v0.8.57** に更新(Windows x64 / Linux x64 は Vulkan、Linux arm64 は CPU)。v0.8.43 は `cohere_v2` を動かせない。
+  - インストール時に exe 横の `BUILD` に `CRISP_TAG` を書く(Qwen の llama.cpp と同じ方式)。`BUILD` が無い、または違う版は「未インストール」扱いにし、CrispASR エンジンを選んでいれば prewarm 時に自動で入れ替える(約 36〜73MB)。
+- 言語: Transcribe 2 は言語を自動判定するので、認識言語「自動」なら `language` を送らずに任せる(03-2026 は自動判定なしだった)。
+- 計測 (2026-12-08、Ryzen 7 9800X3D 8 スレッド / RTX 4070 Ti SUPER、CrispASR v0.8.57、Q8_0): v0.13 の 8 文は残っていないため、新しい 8 文(Windows 音声合成 4 声、168 文字、数字・地名・同音異義語入り)で Parakeet・旧 Cohere と並べて測った。正規化は同じ(句読点を除き、数字表記の違いは同一視、表記ゆれは誤りに数える)。1 文の時間は HTTP 往復込み。
+
+  | エンジン | 文字誤り率 | GPU 1 文 | CPU 1 文 | 主な誤り |
+  | --- | --- | --- | --- | --- |
+  | Parakeet 0.6B ja | 2.4% | 0.27 秒 | 0.33 秒 | 東京都→東京と、明日→あした |
+  | **Cohere Transcribe 2 Nano** | 3.0% | 0.23 秒 | **0.15 秒** | 整形→成形、売り上げ→売上、子ども→子供 |
+  | **Cohere Transcribe 2 (2B)** | 3.0% | 0.43 秒 | 0.48 秒 | Nano と同じ |
+  | Cohere Transcribe 03-2026 | 3.0% | 0.46 秒 | — | 明日→あした、箇条書き→過剰書き |
+
+  - Nano は CPU の方が GPU より速い(小さいモデルでは Vulkan の起動コストが勝つ)。「自動」の規則は変えない。
+  - 言語「自動」でも Nano は 8 文とも日本語で、結果は固定と同じだった。
+  - Transcribe 2 の誤りは「整形→成形」以外は表記ゆれ。上流の評価では 2B は Nano より誤りが少ない(FLEURS の平均 WER 9.33% 対 11.2%)が、この短い 8 文では差が出なかった。
+- エンジン比較表: 2 行(Nano / 2B)を足し、旧 Cohere の行を置き換える。値は Parakeet の行(2.0% / 0.32 秒)を基準に、上の比で換算して「≈」付きで出す(誤り 2.5%、CPU 0.15 / 0.47 秒)。おすすめ(`recommendedChoice`)は変えない。
+- ロケール 12 言語: `stt.fitCohere` / `stt.cohereHint` を Transcribe 2 向けに書き換え、`stt.fitCohereNano` / `stt.cohereNanoHint` を追加。
+- 変えないもの: クラウドの Cohere プリセット(`cohere-transcribe-03-2026`)。互換 API で `cohere-transcribe-2.0` が通るかは API キーが無く未確認。

@@ -1,7 +1,8 @@
 //! Local CrispASR engines (v0.14): `crispasr --server` (CrispStrobe/CrispASR,
 //! a ggml runtime for many ASR model families) runs NVIDIA Parakeet TDT-CTC
-//! 0.6B Japanese (engine "parakeet") or Cohere Transcribe 03-2026 (engine
-//! "cohere") and answers the OpenAI-style `/v1/audio/transcriptions`.
+//! 0.6B Japanese (engine "parakeet"), Cohere Transcribe 2 (engine "cohere",
+//! v0.19; 03-2026 before) or Cohere Transcribe 2 Nano (engine "cohere-nano",
+//! v0.19) and answers the OpenAI-style `/v1/audio/transcriptions`.
 //!
 //! Built like the Qwen3-ASR engine (`qwen.rs`): its own install folder
 //! (`{app_data}/crispasr/`), process slot, port and settings (`stt.crisp`,
@@ -42,15 +43,29 @@ pub const MODELS: &[CrispModel] = &[
         sha256: "5a61e6c7d956c3c72a76fafcd798cac0c9ea66d0e29b3910cd04865a1e42cc17",
         size_mb: 643,
     },
+    // Cohere Transcribe 2 (2B) and 2 Nano (0.45B), released 2026-12-07,
+    // Apache-2.0; backend `cohere_v2`, needs CrispASR v0.8.57+.
     CrispModel {
         id: "cohere",
-        repo: "cstr/cohere-transcribe-03-2026-GGUF",
-        rev: "4e98a8c31c95a92d651e60e3bfae4fe29fc6e026",
-        file: "cohere-transcribe-q8_0.gguf",
-        sha256: "e725a5ec9b5b9c0b7aba07b071753cae9b39ec3fbaf9f6a622c6810d5a11e3f4",
-        size_mb: 2312,
+        repo: "cstr/cohere-transcribe-2.0-GGUF",
+        rev: "2965d8452a2b9f951439f66bc287ec469a4118af",
+        file: "cohere-transcribe-2-q8_0.gguf",
+        sha256: "4f9e7fa9b5af1f4f993d6984f2218ffa38502a8578dc821f99aecefbea561820",
+        size_mb: 2314,
+    },
+    CrispModel {
+        id: "cohere-nano",
+        repo: "cstr/cohere-transcribe-2.0-nano-GGUF",
+        rev: "9a191d6b52e9f34aeb69411cb801c0ec4931f857",
+        file: "cohere-transcribe-2-nano-q8_0.gguf",
+        sha256: "190d17c4cc5eb57cea55d4b8dae41ec1c033c6f7e8a7bd1efcd526d0cc4e9037",
+        size_mb: 504,
     },
 ];
+
+/// The Cohere Transcribe 03-2026 file of v0.14-v0.18 (2.3 GB), removed once
+/// Transcribe 2 is downloaded in its place.
+const LEGACY_COHERE_FILE: &str = "cohere-transcribe-q8_0.gguf";
 
 /// The engines served by this module.
 pub fn is_crisp_engine(engine: &str) -> bool {
@@ -60,28 +75,28 @@ pub fn is_crisp_engine(engine: &str) -> bool {
 /// Pinned CrispASR release. Windows x64 / Linux x64 use the Vulkan build
 /// (it also carries the CPU backend, `-ng` forces it); Linux arm64 has only
 /// a CPU build. There is no Windows arm64 build.
-const CRISP_TAG: &str = "v0.8.43";
+const CRISP_TAG: &str = "v0.8.57";
 
 fn crisp_asset() -> Option<(&'static str, &'static str)> {
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
         Some((
             "crispasr-windows-x86_64-vulkan.zip",
-            "9294c7c6cca319714da2ae913a8839d81d53e2e9583020162ff9573c47654fc8",
+            "71170db79c9d0e42f1d652a98eabca19198e5eaceb517201437c9d28a38db568",
         ))
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         Some((
             "crispasr-linux-x86_64-vulkan.tar.gz",
-            "d5c676e023df6fac61971dcef06fb7cce22ff3de95367f8e01efb8743c11ca46",
+            "91b77cb22ad0f9a5a6ec292655525c7a0181dbc8c192957a5655279217ef0f60",
         ))
     }
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     {
         Some((
             "crispasr-linux-arm64.tar.gz",
-            "ae6e3f13e795fa6dec55d20c8bf1c96fca0bd581eab1495f344cb9f9195ec2d2",
+            "d4fd9a8e3dc8e3e7901ae8c456fe04681b4c2185f70285692902b7e22c31cb22",
         ))
     }
     #[cfg(not(any(
@@ -154,8 +169,25 @@ fn find_exe(dir: &Path) -> Option<PathBuf> {
     dirs.iter().find_map(|d| find_exe(d))
 }
 
+/// The installed build, if it is the pinned one (`CRISP_TAG`). Builds from
+/// before v0.19 have no BUILD file and cannot run Cohere Transcribe 2, so
+/// they count as not installed and are replaced.
 fn server_path(app: &AppHandle) -> Option<PathBuf> {
+    server_path_any(app).filter(|_| server_current(app))
+}
+
+fn server_path_any(app: &AppHandle) -> Option<PathBuf> {
     find_exe(&crisp_dir(app).ok()?)
+}
+
+/// Written next to the install with its tag (v0.19).
+const BUILD_FILE: &str = "BUILD";
+
+fn server_current(app: &AppHandle) -> bool {
+    crisp_dir(app)
+        .ok()
+        .and_then(|d| std::fs::read_to_string(d.join(BUILD_FILE)).ok())
+        .is_some_and(|t| t.trim() == CRISP_TAG)
 }
 
 fn model_def(id: &str) -> Option<&'static CrispModel> {
@@ -346,10 +378,21 @@ pub fn prewarm(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let settings = app.state::<crate::AppState>().settings.lock().unwrap().clone();
-        if !is_crisp_engine(&settings.stt.engine)
-            || server_path(&app).is_none()
-            || model_path(&app, &settings.stt.engine).is_none()
-        {
+        if !is_crisp_engine(&settings.stt.engine) {
+            return;
+        }
+        // an install from before v0.19: swap in the pinned build, whose
+        // success path prewarms again
+        if server_path(&app).is_none() {
+            if server_path_any(&app).is_some() && !SERVER_DOWNLOADING.load(Ordering::SeqCst) {
+                eprintln!("crispasr: installed build is not {CRISP_TAG}; updating");
+                if let Err(e) = download_server(app.clone()).await {
+                    eprintln!("crispasr: update failed: {e}");
+                }
+            }
+            return;
+        }
+        if model_path(&app, &settings.stt.engine).is_none() {
             return;
         }
         if let Ok(wav) = crate::audio::wav_bytes(&[0i16; 16000]) {
@@ -366,8 +409,8 @@ pub fn prewarm(app: &AppHandle) {
 
 /// Neither model takes a vocabulary prompt (CrispASR ignores `prompt` for
 /// them), so the clipboard hint is not sent; the dictionary aliases and the
-/// LLM term-fix pass still apply afterwards. Cohere has no language detection:
-/// with language "auto" CrispASR falls back to its own default.
+/// LLM term-fix pass still apply afterwards. Parakeet is Japanese only;
+/// Cohere Transcribe 2 detects the language itself when none is sent.
 pub async fn transcribe(
     app: &AppHandle,
     settings: &Settings,
@@ -482,6 +525,8 @@ async fn download_server_inner(app: &AppHandle) -> Result<(), String> {
         }
         #[cfg(not(unix))]
         let _ = exe;
+        std::fs::write(staging.join(BUILD_FILE), CRISP_TAG)
+            .map_err(|e| format!("ERR_FILE_IO|write build tag: {e}"))?;
         Ok::<(u64, u64), String>((downloaded, total))
     }
     .await;
@@ -553,6 +598,9 @@ async fn download_model_inner(app: &AppHandle, m: &CrispModel) -> Result<(), Str
     tokio::fs::rename(&part, &dest)
         .await
         .map_err(|e| format!("ERR_FILE_IO|rename model: {e}"))?;
+    if m.id == "cohere" {
+        let _ = tokio::fs::remove_file(dir.join(LEGACY_COHERE_FILE)).await;
+    }
     setup::emit_progress(app, "crisp-model", m.id, downloaded, total.max(downloaded), true, None);
     Ok(())
 }
@@ -561,7 +609,7 @@ fn downloading_model(id: &str) -> bool {
     MODEL_DOWNLOADS.lock().unwrap().iter().any(|m| m == id)
 }
 
-/// One-click setup for engine = parakeet / cohere: server, then the engine's
+/// One-click setup for engine = parakeet / cohere / cohere-nano: server, then the engine's
 /// model, then prewarm. Steps already done are skipped.
 pub async fn quick_setup(app: AppHandle) -> Result<(), String> {
     if server_path(&app).is_none() {
@@ -595,6 +643,7 @@ mod tests {
     fn engines_are_known() {
         assert!(is_crisp_engine("parakeet"));
         assert!(is_crisp_engine("cohere"));
+        assert!(is_crisp_engine("cohere-nano"));
         assert!(!is_crisp_engine("qwen"));
         assert!(!is_crisp_engine("local"));
     }

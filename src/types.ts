@@ -1,6 +1,6 @@
 // Shared types mirroring SPEC.md (backend contract). Field names must match exactly.
 
-export type SttEngine = "local" | "cloud" | "qwen" | "parakeet" | "cohere" | "haas" | "reazon";
+export type SttEngine = "local" | "cloud" | "qwen" | "parakeet" | "cohere" | "cohere-nano" | "haas" | "reazon";
 export type PasteMode = "paste" | "clipboard";
 export type ProviderKind = "anthropic" | "openai";
 /** v0.3: "hold" = record while the hotkey is held (default), "toggle" = press to start/stop. */
@@ -32,7 +32,7 @@ export interface QwenSttSettings {
   accel: string; // "auto" | "gpu" | "cpu"
 }
 
-/** Local CrispASR server (v0.14), shared by the "parakeet" and "cohere" engines. */
+/** Local CrispASR server (v0.14), shared by the "parakeet", "cohere" and "cohere-nano" engines. */
 export interface CrispSttSettings {
   server_port: number;
   threads: number;
@@ -174,7 +174,7 @@ export interface CrispStatus {
   available: boolean;
   server_installed: boolean;
   server_path: string;
-  /** One model per engine; `id` is the engine ("parakeet" | "cohere"). */
+  /** One model per engine; `id` is the engine ("parakeet" | "cohere" | "cohere-nano"). */
   models: { id: string; installed: boolean; size_mb: number }[];
   server_running: boolean;
   /** "gpu" | "cpu" */
