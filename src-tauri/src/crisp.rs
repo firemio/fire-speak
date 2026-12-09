@@ -258,6 +258,12 @@ pub async fn ensure_server(app: AppHandle) -> Result<u16, String> {
         .lock()
         .unwrap()
         .clone();
+    ensure_server_for(app, settings).await
+}
+
+/// `ensure_server` for given settings rather than the saved ones: a dictation
+/// passes its own snapshot, the model comparison (v0.20) another model's.
+pub async fn ensure_server_for(app: AppHandle, settings: Settings) -> Result<u16, String> {
     tokio::task::spawn_blocking(move || ensure_server_blocking(&app, &settings))
         .await
         .map_err(|e| format!("ERR_INTERNAL|server start: {e}"))?
@@ -363,6 +369,18 @@ fn health(port: u16) -> Option<u16> {
         .ok()
 }
 
+/// Delete `id`'s model file (v0.20, the storage card). The server is stopped
+/// first: it may hold the file open (Windows) after the model comparison.
+pub fn delete_model(app: &AppHandle, id: &str) -> Result<(), String> {
+    let m = model_def(id).ok_or_else(|| format!("ERR_INTERNAL|unknown model: {id}"))?;
+    kill(app);
+    let path = setup::models_dir(app)?.join(m.file);
+    if path.exists() {
+        std::fs::remove_file(&path).map_err(|e| format!("ERR_FILE_IO|delete model: {e}"))?;
+    }
+    Ok(())
+}
+
 pub fn kill(app: &AppHandle) {
     let taken = SERVER.lock().ok().and_then(|mut g| g.take());
     if let Some(mut m) = taken {
@@ -416,7 +434,7 @@ pub async fn transcribe(
     settings: &Settings,
     wav: Vec<u8>,
 ) -> Result<crate::stt::Transcript, String> {
-    let port = ensure_server(app.clone()).await?;
+    let port = ensure_server_for(app.clone(), settings.clone()).await?;
     transcribe_at(port, &settings.language, wav).await
 }
 

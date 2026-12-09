@@ -65,7 +65,7 @@ pub async fn transcribe_local(
     wav: Vec<u8>,
     prompt: Option<&str>,
 ) -> Result<Transcript, String> {
-    let port = crate::setup::ensure_server(app.clone()).await?;
+    let port = crate::setup::ensure_server_for(app.clone(), settings.clone()).await?;
 
     let file_part = reqwest::multipart::Part::bytes(wav)
         .file_name("audio.wav")

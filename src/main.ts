@@ -414,8 +414,18 @@ function onboardRedirect(s: SetupStatus): EngineChoice | null {
 function onboardSteps(s: SetupStatus): OnboardStep[] | null {
   const redirect = onboardRedirect(s);
   const engine = redirect ? redirect.engine : settings?.stt.engine;
+  if (!settings || !engine) return null;
+  return stepsFor(s, engine, redirect?.qwenModel);
+}
+
+/**
+ * What one engine (and, for qwen, model) needs on this machine: the steps
+ * `quick_setup` runs for it, each done or not (v0.20: also the model list's
+ * state column). Null for the cloud engine.
+ */
+function stepsFor(s: SetupStatus, engine: string, qwenModel?: string): OnboardStep[] | null {
   if (settings && engine === "qwen") {
-    const id = redirect?.qwenModel ?? settings.stt.qwen.model;
+    const id = qwenModel ?? settings.stt.qwen.model;
     return [
       {
         key: downloadKey("qwen-server", "llama-server"),
@@ -466,7 +476,7 @@ function onboardSteps(s: SetupStatus): OnboardStep[] | null {
       },
     ];
   }
-  if (!settings || settings.stt.engine !== "local") return null;
+  if (!settings || engine !== "local") return null;
   const accel = s.effective_accel;
   const customServer = settings.stt.local.server_path.trim() !== "";
   const model = s.recommended_model;
@@ -760,18 +770,20 @@ interface EngineChoice {
   mb: number; // download size (model + runtime)
   /** v0.18: not on the app's benchmark yet; err/cpu estimated from upstream's figures (shown with ≈). */
   est?: boolean;
+  /** v0.20: Japanese-only models, for the list filter. */
+  jaOnly?: boolean;
 }
 
 const ENGINE_CHOICES: EngineChoice[] = [
   { engine: "local", name: "whisper.cpp · large-v3-turbo", fit: "stt.fitWhisper", err: 0.5, cpu: 5.5, mb: 1645 },
   { engine: "qwen", qwenModel: "1.7b", name: "Qwen3-ASR 1.7B", fit: "stt.fitQwen17", err: 1.5, cpu: 1.36, mb: 2434 },
-  { engine: "parakeet", name: "Parakeet TDT-CTC 0.6B ja", fit: "stt.fitParakeet", err: 2.0, cpu: 0.32, mb: 678 },
+  { engine: "parakeet", name: "Parakeet TDT-CTC 0.6B ja", fit: "stt.fitParakeet", err: 2.0, cpu: 0.32, mb: 678, jaOnly: true },
   { engine: "qwen", qwenModel: "0.6b", name: "Qwen3-ASR 0.6B", fit: "stt.fitQwen06", err: 4.5, cpu: 0.54, mb: 1002 },
   // speech.cpp (v0.18), estimated: upstream measures Haas 4.4% vs Parakeet
   // 5.0% CER on FLEURS ja, ReazonSpeech 12.0% vs Parakeet 7.9% on Common
   // Voice ja, and on a GPU 1.7x / 2x Parakeet's latency.
-  { engine: "haas", name: "Haas-ja v1.0 (speech.cpp)", fit: "stt.fitHaas", err: 1.8, cpu: 0.5, mb: 657, est: true },
-  { engine: "reazon", name: "ReazonSpeech v2 (speech.cpp)", fit: "stt.fitReazon", err: 4.5, cpu: 0.6, mb: 662, est: true },
+  { engine: "haas", name: "Haas-ja v1.0 (speech.cpp)", fit: "stt.fitHaas", err: 1.8, cpu: 0.5, mb: 657, est: true, jaOnly: true },
+  { engine: "reazon", name: "ReazonSpeech v2 (speech.cpp)", fit: "stt.fitReazon", err: 4.5, cpu: 0.6, mb: 662, est: true, jaOnly: true },
   // Cohere Transcribe 2 (v0.19): measured with Parakeet on a second 8-sentence
   // set (CER 3.0% vs 2.4%; CPU 0.15 / 0.48 s vs 0.33 s) and scaled to
   // Parakeet's row here.
@@ -816,10 +828,237 @@ function bar(value: number, max: number, label: string): HTMLElement {
   return wrap;
 }
 
+/** v0.20: the model list's filter. */
+type EngineFilter = "all" | "ja" | "multi" | "have";
+let engineFilter: EngineFilter = "all";
+
+/** The qwen model a row stands for: the Nemotron row keeps the size already picked. */
+function choiceModel(c: EngineChoice): string | undefined {
+  if (!c.qwenModel) return undefined;
+  if (c.qwenModel === "nemotron" && settings && isNemotron(settings.stt.qwen.model)) return settings.stt.qwen.model;
+  return c.qwenModel;
+}
+
+function choiceKey(c: EngineChoice | null): string {
+  return c ? `${c.engine}:${c.qwenModel ?? ""}` : "cloud:";
+}
+
+/** Downloads still needed for a row (empty: ready to use). Null for the cloud row. */
+function choicePending(c: EngineChoice): OnboardStep[] {
+  if (!setupStatus) return [];
+  return (stepsFor(setupStatus, c.engine, choiceModel(c)) ?? []).filter((st) => !st.done);
+}
+
+function cloudConfigured(): boolean {
+  return !!settings && settings.stt.cloud.base_url.trim() !== "" && settings.stt.cloud.api_key.trim() !== "";
+}
+
+/** Engines with no build for this platform (CrispASR / speech.cpp on Windows arm64). */
+function choiceAvailable(c: EngineChoice): boolean {
+  if (!setupStatus) return true;
+  if (isCrispEngine(c.engine)) return setupStatus.crisp.available;
+  if (isSpeechEngine(c.engine)) return setupStatus.speech.available;
+  return true;
+}
+
+/**
+ * v0.20: three picks for this PC — most accurate, fastest, and Japanese-only
+ * (or multilingual when the recognition language is not Japanese).
+ */
+function recoChoices(): { tag: string; c: EngineChoice }[] {
+  const s = setupStatus;
+  if (!s || !settings) return [];
+  const gpu = s.hw.nvidia || s.hw.amd_gpu;
+  const find = (pred: (c: EngineChoice) => boolean) => ENGINE_CHOICES.find(pred);
+  const ja = settings.language === "ja" || settings.language === "auto" || settings.language === "";
+  const out: { tag: string; c: EngineChoice | undefined }[] = [
+    { tag: "stt.recoAccuracy", c: gpu ? find((c) => c.engine === "local") : find((c) => c.qwenModel === "1.7b") },
+    {
+      tag: "stt.recoSpeed",
+      c: s.crisp.available ? find((c) => c.engine === "cohere-nano") : find((c) => c.qwenModel === "0.6b"),
+    },
+    ja
+      ? {
+          tag: "stt.recoJa",
+          c: s.crisp.available
+            ? find((c) => c.engine === "parakeet")
+            : s.speech.available
+              ? find((c) => c.engine === "haas")
+              : undefined,
+        }
+      : { tag: "stt.recoMulti", c: s.crisp.available ? find((c) => c.engine === "cohere") : find((c) => c.qwenModel === "1.7b") },
+  ];
+  return out.filter((x): x is { tag: string; c: EngineChoice } => !!x.c);
+}
+
+function renderRecoCards(): void {
+  const host = $("reco-cards");
+  host.textContent = "";
+  const recos = recoChoices();
+  $("reco-heading").hidden = recos.length === 0;
+  const hw = setupStatus?.hw;
+  $("reco-detected").textContent = hw ? t("stt.recoDetected", hw.gpus.length ? hw.gpus.join(" / ") : t("stt.noGpu")) : "";
+  for (const { tag, c } of recos) {
+    const card = el("button", "reco-card") as HTMLButtonElement;
+    card.type = "button";
+    const active = isChoiceActive(c);
+    card.classList.toggle("is-active", active);
+    card.appendChild(el("span", "reco-tag", t(tag)));
+    card.appendChild(el("span", "reco-name", c.name));
+    card.appendChild(el("span", "reco-why", t(c.fit)));
+    const pending = choicePending(c);
+    const sizeMb = pending.reduce((n, st) => n + st.sizeMb, 0);
+    card.appendChild(
+      el(
+        "span",
+        "reco-state",
+        active && !pending.length
+          ? `● ${t("stt.inUse")}`
+          : pending.length
+            ? t("stt.getAndUse", formatBytes(sizeMb * 1024 * 1024))
+            : t("stt.use"),
+      ),
+    );
+    card.disabled = quickSetupRunning || (active && !pending.length);
+    card.addEventListener("click", () => void useChoice(c));
+    host.appendChild(card);
+  }
+}
+
+/** The state column: in use / download progress / a "use" button. */
+function rowState(c: EngineChoice | null, active: boolean): HTMLElement {
+  const cell = el("span", "engine-state");
+  if (!c) {
+    if (active) cell.appendChild(el("span", "state-active", `● ${t("stt.inUse")}`));
+    else cell.appendChild(actButton(null, t("stt.use")));
+    return cell;
+  }
+  if (!choiceAvailable(c)) {
+    cell.appendChild(el("span", "state-na", t("stt.unavailable")));
+    return cell;
+  }
+  const pending = choicePending(c);
+  const loading = pending.filter((st) => activeDownloads.has(st.key));
+  if (loading.length) {
+    const prog = el("span", "row-progress");
+    prog.dataset.keys = pending.map((st) => st.key).join(" ");
+    const track = el("span", "row-progress-track");
+    track.appendChild(el("span", "row-progress-fill"));
+    prog.appendChild(track);
+    prog.appendChild(el("span", "row-progress-val"));
+    cell.appendChild(prog);
+    updateRowProgressEl(prog);
+    return cell;
+  }
+  const sizeMb = pending.reduce((n, st) => n + st.sizeMb, 0);
+  if (active && !pending.length) {
+    cell.appendChild(el("span", "state-active", `● ${t("stt.inUse")}`));
+  } else if (active) {
+    const b = actButton(c, t("stt.finishSetupShort"), true);
+    b.title = t("stt.finishSetup", formatBytes(sizeMb * 1024 * 1024));
+    cell.appendChild(b);
+  } else if (pending.length) {
+    // the size column shows the full download; the button only says what it does
+    const b = actButton(c, t("stt.getAndUseShort"));
+    b.title = t("stt.getAndUse", formatBytes(sizeMb * 1024 * 1024));
+    cell.appendChild(b);
+  } else {
+    cell.appendChild(actButton(c, t("stt.use"), true));
+  }
+  return cell;
+}
+
+function actButton(c: EngineChoice | null, label: string, primary = false): HTMLButtonElement {
+  const b = el("button", `btn btn-sm engine-act${primary ? " btn-primary" : ""}`, label) as HTMLButtonElement;
+  b.type = "button";
+  b.disabled = quickSetupRunning;
+  b.addEventListener("click", (e) => {
+    e.stopPropagation();
+    void useChoice(c);
+  });
+  return b;
+}
+
+/** A row's progress: every pending download of the row summed. */
+function updateRowProgressEl(prog: HTMLElement): void {
+  let done = 0;
+  let total = 0;
+  for (const k of (prog.dataset.keys ?? "").split(" ")) {
+    const p = activeDownloads.get(k);
+    if (!p) continue;
+    done += p.downloaded;
+    total += p.total;
+  }
+  const pct = total > 0 ? Math.min(100, (done / total) * 100) : 0;
+  const fill = prog.querySelector<HTMLElement>(".row-progress-fill");
+  if (fill) fill.style.width = `${pct.toFixed(1)}%`;
+  const val = prog.querySelector<HTMLElement>(".row-progress-val");
+  if (val) val.textContent = total > 0 ? `${pct.toFixed(0)}%` : "…";
+}
+
+/** A download event: update the rows in place, or redraw them when a row's first download starts. */
+function onRowDownloadProgress(key: string): void {
+  const progs = [...document.querySelectorAll<HTMLElement>("#engine-rows .row-progress")];
+  const shown = progs.some((p) => (p.dataset.keys ?? "").split(" ").includes(key));
+  const owner = [...document.querySelectorAll<HTMLElement>("#engine-rows .engine-row")].some((r) =>
+    (r.dataset.pendingKeys ?? "").split(" ").includes(key),
+  );
+  if (!shown && owner) {
+    renderEngineCompare();
+    return;
+  }
+  for (const p of progs) updateRowProgressEl(p);
+}
+
+/**
+ * v0.20: "use" a row — select it, and when it is not ready, run the same
+ * one-click setup as the home card (runtime + model in one go).
+ */
+async function useChoice(c: EngineChoice | null): Promise<void> {
+  if (!settings || quickSetupRunning) return;
+  if (!c) {
+    settings.stt.engine = "cloud";
+    engineSettingsOpen = true;
+  } else {
+    settings.stt.engine = c.engine;
+    const m = choiceModel(c);
+    if (m) settings.stt.qwen.model = m;
+  }
+  try {
+    await persistSettings();
+  } catch (e: unknown) {
+    toast(t("err.saveFailed", errText(e)), true);
+    return;
+  }
+  renderSttSection();
+  if (!c) return;
+  if (!choicePending(c).length) {
+    toast(t("stt.switched", c.name));
+    void refreshSetupStatus();
+    return;
+  }
+  quickSetupRunning = true;
+  renderEngineCompare();
+  renderOnboard();
+  try {
+    await invoke("quick_setup");
+    toast(t("stt.readyNow", c.name));
+  } catch (e: unknown) {
+    // download errors were toasted by their progress events
+    if (String(e).startsWith("ERR_SETUP_REQUIRED")) toast(t("onboard.failed", errText(e)), true);
+  } finally {
+    quickSetupRunning = false;
+    await refreshSetupStatus();
+  }
+}
+
 function renderEngineCompare(): void {
   if (!settings) return;
   for (const b of document.querySelectorAll<HTMLButtonElement>("#engine-sort-seg button")) {
     b.classList.toggle("is-active", b.dataset.sort === engineSort);
+  }
+  for (const b of document.querySelectorAll<HTMLButtonElement>("#engine-filter-seg button")) {
+    b.classList.toggle("is-active", b.dataset.filter === engineFilter);
   }
   // the column the rows are ordered by
   for (const h of document.querySelectorAll<HTMLElement>(".engine-head [data-col]")) {
@@ -830,19 +1069,28 @@ function renderEngineCompare(): void {
     speed: (c) => c.cpu,
     size: (c) => c.mb,
   };
-  const rows = [...ENGINE_CHOICES].sort((x, y) => key[engineSort](x) - key[engineSort](y));
+  const keep = (c: EngineChoice): boolean =>
+    engineFilter === "all" ||
+    (engineFilter === "ja" && !!c.jaOnly) ||
+    (engineFilter === "multi" && !c.jaOnly) ||
+    (engineFilter === "have" && choiceAvailable(c) && choicePending(c).length === 0);
+  const rows = ENGINE_CHOICES.filter(keep).sort((x, y) => key[engineSort](x) - key[engineSort](y));
   const maxErr = Math.max(...ENGINE_CHOICES.map((c) => c.err));
   const maxCpu = Math.max(...ENGINE_CHOICES.map((c) => c.cpu));
   const reco = recommendedChoice();
   const host = $("engine-rows");
   parkEnginePanels();
   host.textContent = "";
-  const row = (c: EngineChoice | null): HTMLButtonElement => {
-    const r = el("button", "engine-row") as HTMLButtonElement;
-    r.type = "button";
+  const row = (c: EngineChoice | null): HTMLElement => {
+    const active = c ? isChoiceActive(c) : settings?.stt.engine === "cloud";
+    const r = el("div", "engine-row");
+    r.tabIndex = 0;
+    r.setAttribute("role", "radio");
+    r.setAttribute("aria-checked", String(active));
     r.dataset.engine = c ? c.engine : "cloud";
     if (c?.qwenModel) r.dataset.qwenModel = c.qwenModel;
-    r.classList.toggle("is-active", c ? isChoiceActive(c) : settings?.stt.engine === "cloud");
+    if (c) r.dataset.pendingKeys = choicePending(c).map((st) => st.key).join(" ");
+    r.classList.toggle("is-active", active);
     r.appendChild(el("span", "engine-radio"));
     const name = el("span", "engine-name");
     const title = el("b", "", c ? c.name : t("stt.engineCloud"));
@@ -853,16 +1101,19 @@ function renderEngineCompare(): void {
     if (c) {
       const approx = c.est ? "≈" : "";
       r.appendChild(bar(c.err, maxErr, `${approx}${c.err.toFixed(1)}%`));
-      r.appendChild(bar(c.cpu, maxCpu, approx + t("stt.seconds", c.cpu.toFixed(1))));
+      r.appendChild(bar(c.cpu, maxCpu, approx + t("stt.seconds", c.cpu.toFixed(c.cpu < 1 ? 2 : 1))));
       r.appendChild(el("span", "engine-size", formatBytes(c.mb * 1024 * 1024)));
     } else {
       r.appendChild(el("span", "engine-na", t("stt.engineMetaCloud")));
     }
+    r.appendChild(rowState(c, active));
     return r;
   };
   for (const c of rows) host.appendChild(row(c));
-  host.appendChild(row(null));
+  if (engineFilter === "all" || (engineFilter === "have" && cloudConfigured())) host.appendChild(row(null));
+  if (!host.childElementCount) host.appendChild(el("div", "hint engine-empty", t("stt.filterEmpty")));
   placeEnginePanel();
+  renderRecoCards();
 
   let note = t("stt.engineNote");
   const hw = setupStatus?.hw;
@@ -924,6 +1175,8 @@ function renderSttSection(): void {
   $("stt-speech-panel").hidden = !isSpeechEngine(engine);
   $("stt-cloud-panel").hidden = engine !== "cloud";
 
+  // v0.20: the list has a row per model; the qwen card stays for the Nemotron sizes only
+  $("qwen-model-card").hidden = !isNemotron(settings.stt.qwen.model);
   input("in-qwen-port").value = String(settings.stt.qwen.server_port);
   input("in-qwen-threads").value = String(settings.stt.qwen.threads);
   ($("in-qwen-accel") as HTMLSelectElement).value = settings.stt.qwen.accel || "auto";
@@ -1515,15 +1768,22 @@ function renderSttModelList(): void {
 }
 
 function wireSttSection(): void {
-  $("stt-engine-seg").addEventListener("click", (e) => {
-    const target = e.target as HTMLElement;
+  const pickRow = (target: HTMLElement): void => {
     const sortBtn = target.closest<HTMLButtonElement>("button[data-sort]");
     if (sortBtn) {
       engineSort = sortBtn.dataset.sort as EngineSort;
       renderEngineCompare();
       return;
     }
-    const btn = target.closest<HTMLButtonElement>("button[data-engine]");
+    const filterBtn = target.closest<HTMLButtonElement>("button[data-filter]");
+    if (filterBtn) {
+      engineFilter = filterBtn.dataset.filter as EngineFilter;
+      renderEngineCompare();
+      return;
+    }
+    // inside a row's open settings, or on its "use" button: not a row pick
+    if (target.closest(".engine-detail, .engine-act")) return;
+    const btn = target.closest<HTMLElement>(".engine-row[data-engine]");
     if (!btn || !settings) return;
     if (btn.classList.contains("is-active")) return;
     settings.stt.engine = btn.dataset.engine as SttEngine;
@@ -1538,6 +1798,14 @@ function wireSttSection(): void {
     scheduleSave();
     // a different model changes what the home setup card offers
     void refreshSetupStatus();
+  };
+  $("stt-engine-seg").addEventListener("click", (e) => pickRow(e.target as HTMLElement));
+  $("stt-engine-seg").addEventListener("keydown", (e) => {
+    const target = e.target as HTMLElement;
+    if ((e.key === "Enter" || e.key === " ") && target.classList.contains("engine-row")) {
+      e.preventDefault();
+      pickRow(target);
+    }
   });
 
   input("in-local-port").addEventListener("input", () => {
@@ -2514,6 +2782,304 @@ function wireGeneralSection(): void {
 }
 
 // ---------------------------------------------------------------------------
+// stt section: downloads, storage and the model comparison (v0.20)
+// ---------------------------------------------------------------------------
+
+/** What a download is, for the downloads card. */
+function downloadLabel(p: DownloadProgressPayload): string {
+  switch (p.kind) {
+    case "server":
+      return t("dl.runtime", "whisper.cpp");
+    case "qwen-server":
+      return t("dl.runtime", "llama.cpp");
+    case "crisp-server":
+      return t("dl.runtime", "CrispASR");
+    case "speech-server":
+      return t("dl.runtime", "speech.cpp");
+    case "npu":
+      return t("onboard.stepNpu");
+    case "qwen-model":
+      return qwenModelLabel(p.name);
+    case "crisp-model":
+      return crispModelLabel(p.name);
+    case "speech-model":
+      return speechModelLabel(p.name);
+    default:
+      return `whisper ${p.name}`;
+  }
+}
+
+/** Every download in progress, wherever it was started. */
+function renderDownloads(): void {
+  const host = $("dl-list");
+  host.textContent = "";
+  for (const [key, p] of activeDownloads) {
+    const item = el("div", "dl-item");
+    item.appendChild(el("div", "dl-name", downloadLabel(p)));
+    item.appendChild(buildProgressEl(key));
+    host.appendChild(item);
+  }
+  $("dl-empty").hidden = activeDownloads.size > 0;
+}
+
+interface StorageItem {
+  family: "whisper" | "qwen" | "crisp" | "speech";
+  id: string;
+  label: string;
+  mb: number;
+  inUse: boolean;
+}
+
+function storageItems(): StorageItem[] {
+  const s = setupStatus;
+  if (!s || !settings) return [];
+  const engine = settings.stt.engine;
+  const items: StorageItem[] = [];
+  const whisperInUse = engine === "local" && s.model_path ? modelNameFromPath(s.model_path) : "";
+  for (const m of s.models.filter((m) => m.installed)) {
+    items.push({ family: "whisper", id: m.name, label: `whisper ${m.name}`, mb: m.size_mb, inUse: m.name === whisperInUse });
+  }
+  for (const m of s.qwen.models.filter((m) => m.installed)) {
+    items.push({
+      family: "qwen",
+      id: m.id,
+      label: qwenModelLabel(m.id),
+      mb: m.size_mb,
+      inUse: engine === "qwen" && settings.stt.qwen.model === m.id,
+    });
+  }
+  for (const m of s.crisp.models.filter((m) => m.installed)) {
+    items.push({ family: "crisp", id: m.id, label: crispModelLabel(m.id), mb: m.size_mb, inUse: engine === m.id });
+  }
+  for (const m of s.speech.models.filter((m) => m.installed)) {
+    items.push({ family: "speech", id: m.id, label: speechModelLabel(m.id), mb: m.size_mb, inUse: engine === m.id });
+  }
+  return items.sort((a, b) => b.mb - a.mb);
+}
+
+function renderStorage(): void {
+  const items = storageItems();
+  const totalMb = items.reduce((n, it) => n + it.mb, 0);
+  $("storage-total").textContent = t("storage.total", formatBytes(totalMb * 1024 * 1024));
+  const barEl = $("storage-bar");
+  barEl.textContent = "";
+  items.forEach((it, i) => {
+    const seg = el("span", `storage-seg storage-seg-${i % 4}`);
+    seg.style.width = totalMb > 0 ? `${(it.mb / totalMb) * 100}%` : "0";
+    seg.title = it.label;
+    barEl.appendChild(seg);
+  });
+  barEl.hidden = items.length === 0;
+  const host = $("storage-list");
+  host.textContent = "";
+  items.forEach((it, i) => {
+    const row = el("div", "storage-item");
+    const name = el("span", "storage-name");
+    name.appendChild(el("span", `storage-dot storage-seg-${i % 4}`));
+    name.appendChild(document.createTextNode(it.label));
+    row.appendChild(name);
+    const right = el("span", "storage-right");
+    right.appendChild(el("span", "storage-size", formatBytes(it.mb * 1024 * 1024)));
+    if (it.inUse) {
+      right.appendChild(el("span", "storage-inuse", t("storage.inUse")));
+    } else {
+      const del = el("button", "btn btn-sm btn-ghost storage-del", t("storage.delete")) as HTMLButtonElement;
+      del.type = "button";
+      del.addEventListener("click", () => void deleteModel(it));
+      right.appendChild(del);
+    }
+    row.appendChild(right);
+    host.appendChild(row);
+  });
+  $("storage-empty").hidden = items.length > 0;
+}
+
+async function deleteModel(it: StorageItem): Promise<void> {
+  const ok = await confirmDialog(t("storage.confirm", it.label, formatBytes(it.mb * 1024 * 1024)), t("storage.delete"), true);
+  if (!ok) return;
+  try {
+    await invoke("delete_model", { family: it.family, id: it.id });
+    toast(t("storage.deleted", it.label));
+  } catch (e: unknown) {
+    toast(errText(e), true);
+  }
+  await refreshSetupStatus();
+}
+
+/** Rows ticked for the comparison; empty until the user picks (then all ready ones). */
+const compareSel = new Set<string>();
+let compareTouched = false;
+let compareRunning = false;
+let compareStep = 0;
+let lastRecordingSecs: number | null = null;
+interface CompareRow {
+  name: string;
+  choice: EngineChoice | null;
+  text: string;
+  ms: number;
+  error: string | null;
+}
+let compareResults: CompareRow[] = [];
+
+/** Models that can take part: installed ones, and the cloud API when it is set up. */
+function compareCandidates(): (EngineChoice | null)[] {
+  const out: (EngineChoice | null)[] = ENGINE_CHOICES.filter((c) => choiceAvailable(c) && choicePending(c).length === 0);
+  if (cloudConfigured()) out.push(null);
+  return out;
+}
+
+async function refreshLastRecording(): Promise<void> {
+  try {
+    lastRecordingSecs = await invoke<number | null>("last_recording_secs");
+  } catch {
+    lastRecordingSecs = null;
+  }
+  renderCompare();
+}
+
+/** Characters of `text` that are not in its longest common subsequence with `ref`. */
+function diffMarks(ref: string, text: string): boolean[] {
+  const a = [...ref];
+  const b = [...text];
+  const dp: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const marks = new Array<boolean>(b.length).fill(true);
+  let i = 0;
+  let j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) {
+      marks[j] = false;
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      i++;
+    } else {
+      j++;
+    }
+  }
+  return marks;
+}
+
+/** The text with the parts that differ from `ref` marked. */
+function diffText(ref: string, text: string): HTMLElement {
+  const span = el("span", "cmp-text");
+  const chars = [...text];
+  const marks = ref ? diffMarks(ref, text) : chars.map(() => false);
+  let run = "";
+  let runMarked = false;
+  const flush = (): void => {
+    if (!run) return;
+    span.appendChild(runMarked ? el("mark", "cmp-diff", run) : document.createTextNode(run));
+    run = "";
+  };
+  chars.forEach((ch, k) => {
+    if (marks[k] !== runMarked) {
+      flush();
+      runMarked = marks[k];
+    }
+    run += ch;
+  });
+  flush();
+  return span;
+}
+
+function renderCompare(): void {
+  if (!settings) return;
+  const cands = compareCandidates();
+  if (!compareTouched) {
+    compareSel.clear();
+    for (const c of cands.slice(0, 4)) compareSel.add(choiceKey(c));
+  }
+  const picks = $("cmp-picks");
+  picks.textContent = "";
+  for (const c of cands) {
+    const k = choiceKey(c);
+    const on = compareSel.has(k);
+    const chip = el("button", `cmp-chip${on ? " is-on" : ""}`, `${on ? "✓" : "+"} ${c ? c.name : t("stt.engineCloud")}`) as HTMLButtonElement;
+    chip.type = "button";
+    chip.setAttribute("aria-pressed", String(on));
+    chip.disabled = compareRunning;
+    chip.addEventListener("click", () => {
+      compareTouched = true;
+      if (on) compareSel.delete(k);
+      else compareSel.add(k);
+      renderCompare();
+    });
+    picks.appendChild(chip);
+  }
+  $("cmp-none").hidden = cands.length > 0;
+  const chosen = cands.filter((c) => compareSel.has(choiceKey(c)));
+  const run = $("btn-compare") as HTMLButtonElement;
+  run.disabled = compareRunning || lastRecordingSecs === null || chosen.length === 0;
+  run.textContent = compareRunning
+    ? t("cmp.running", String(compareStep + 1), String(chosen.length))
+    : lastRecordingSecs === null
+      ? t("cmp.run", "—")
+      : t("cmp.run", lastRecordingSecs.toFixed(1));
+  $("cmp-no-recording").hidden = lastRecordingSecs !== null;
+
+  const host = $("cmp-results");
+  host.textContent = "";
+  host.hidden = compareResults.length === 0;
+  if (!compareResults.length) return;
+  // the reference: the model in use when it took part, else the first
+  const refRow = compareResults.find((r) => (r.choice ? isChoiceActive(r.choice) : settings?.stt.engine === "cloud")) ?? compareResults[0];
+  for (const r of compareResults) {
+    const row = el("div", "cmp-row");
+    const name = el("span", "cmp-name", r.name);
+    if (r === refRow) name.appendChild(el("span", "cmp-ref", t("cmp.reference")));
+    row.appendChild(name);
+    if (r.error) row.appendChild(el("span", "cmp-text cmp-error", tMsg(r.error)));
+    else row.appendChild(diffText(r === refRow ? "" : refRow.text, r.text));
+    row.appendChild(el("span", "cmp-time", r.error ? "—" : t("stt.seconds", (r.ms / 1000).toFixed(2))));
+    const use = el("button", "btn btn-sm", t("cmp.useThis")) as HTMLButtonElement;
+    use.type = "button";
+    const active = r.choice ? isChoiceActive(r.choice) : settings.stt.engine === "cloud";
+    use.disabled = active || !!r.error || quickSetupRunning;
+    use.addEventListener("click", () => void useChoice(r.choice));
+    row.appendChild(use);
+    host.appendChild(row);
+  }
+}
+
+async function runCompare(): Promise<void> {
+  if (compareRunning || !settings) return;
+  const chosen = compareCandidates().filter((c) => compareSel.has(choiceKey(c)));
+  if (!chosen.length) return;
+  compareRunning = true;
+  compareStep = 0;
+  compareResults = [];
+  renderCompare();
+  try {
+    const res = await invoke<{ engine: string; qwen_model: string | null; text: string; ms: number; error: string | null }[]>(
+      "compare_last",
+      { choices: chosen.map((c) => ({ engine: c ? c.engine : "cloud", qwen_model: c ? (choiceModel(c) ?? null) : null })) },
+    );
+    compareResults = res.map((r, i) => ({
+      name: chosen[i] ? chosen[i]!.name : t("stt.engineCloud"),
+      choice: chosen[i],
+      text: r.text,
+      ms: r.ms,
+      error: r.error,
+    }));
+  } catch (e: unknown) {
+    toast(errText(e), true);
+  } finally {
+    compareRunning = false;
+    renderCompare();
+    void refreshSetupStatus();
+  }
+}
+
+function wireModelHub(): void {
+  $("btn-compare").addEventListener("click", () => void runCompare());
+}
+
+// ---------------------------------------------------------------------------
 // setup section
 // ---------------------------------------------------------------------------
 
@@ -2718,7 +3284,8 @@ async function startModelDownload(name: string): Promise<void> {
   }
 }
 
-function onDownloadProgress(p: DownloadProgressPayload): void {
+/** The activeDownloads key of a progress event. */
+function progressKey(p: DownloadProgressPayload): string {
   // server events carry the asset file name; their key is fixed
   const name =
     p.kind === "server"
@@ -2730,7 +3297,11 @@ function onDownloadProgress(p: DownloadProgressPayload): void {
           : p.kind === "speech-server"
             ? "speechcpp"
             : p.name;
-  const key = downloadKey(p.kind, name);
+  return downloadKey(p.kind, name);
+}
+
+function onDownloadProgress(p: DownloadProgressPayload): void {
+  const key = progressKey(p);
   if (p.kind === "crisp-server" || p.kind === "crisp-model") {
     onCrispDownloadProgress(p, key);
     return;
@@ -2868,6 +3439,8 @@ async function refreshSetupStatus(): Promise<void> {
   renderSpeechPanel();
   renderEngineCompare();
   renderOnboard();
+  renderStorage();
+  renderCompare();
   renderHomeStatus();
 }
 
@@ -3196,6 +3769,8 @@ async function setupListeners(): Promise<void> {
 
   await listen<null>("history-updated", () => {
     void refreshHistory();
+    // a new dictation is what the model comparison runs on
+    void refreshLastRecording();
   });
   await listen<null>("dictionary-updated", () => {
     void refreshDictionary();
@@ -3218,6 +3793,14 @@ async function setupListeners(): Promise<void> {
 
   await listen<DownloadProgressPayload>("download-progress", (event) => {
     onDownloadProgress(event.payload);
+    // v0.20: the model list's rows and the downloads card show every download
+    if (!event.payload.done) onRowDownloadProgress(progressKey(event.payload));
+    renderDownloads();
+  });
+
+  await listen<number>("compare-progress", (event) => {
+    compareStep = event.payload;
+    renderCompare();
   });
 }
 
@@ -3234,6 +3817,7 @@ async function init(): Promise<void> {
   wireCrispPanel();
   wireSpeechPanel();
   wireOnboard();
+  wireModelHub();
   wireUpdateSection();
   wireDialogs();
 
@@ -3302,6 +3886,7 @@ async function init(): Promise<void> {
   void refreshHistory();
   void refreshDictionary();
   void refreshSetupStatus();
+  void refreshLastRecording();
 
   // the backend may already know of a release (the window opens later than
   // its first check when started hidden)

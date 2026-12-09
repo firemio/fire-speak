@@ -32,7 +32,7 @@ Linux は[Linux でのインストール](#linux-でのインストール)を必
 - **文字起こしエンジン切替**
   - ローカル: whisper.cpp（完全無料・オフライン・プライバシー安全。アプリ内からサーバ/モデルをワンクリック導入）
     - 処理デバイス: NVIDIA GPU (CUDA) / AMD・その他 GPU (Vulkan) / AMD NPU (Ryzen AI) / Intel NPU (OpenVINO、Core Ultra の AI Boost。実機未検証) / CPU
-  - ローカル: Qwen3-ASR・NVIDIA Nemotron 3.5 Transcribe（llama.cpp）、Parakeet 日本語版・Cohere Transcribe 2 / 2 Nano（CrispASR。Nano は 0.45B と小さく、CPU だけでも最速クラス）、Haas-ja v1.0・ReazonSpeech v2（speech.cpp。Haas は用語辞書をカスタム語彙として使えます）。GPU の無い古めのノート PC には Parakeet が軽くて正確です。Nemotron は最も正確ですが 19GB あり、メモリ 32GB 以上の PC 向けです。音声認識タブの比較表に精度と速さを並べ、この PC へのおすすめを表示します
+  - ローカル: Qwen3-ASR・NVIDIA Nemotron 3.5 Transcribe（llama.cpp）、Parakeet 日本語版・Cohere Transcribe 2 / 2 Nano（CrispASR。Nano は 0.45B と小さく、CPU だけでも最速クラス）、Haas-ja v1.0・ReazonSpeech v2（speech.cpp。Haas は用語辞書をカスタム語彙として使えます）。GPU の無い古めのノート PC には Parakeet が軽くて正確です。Nemotron は最も正確ですが 19GB あり、メモリ 32GB 以上の PC 向けです。音声認識タブは全モデルを 1 つの一覧にまとめ、精度・速さ・サイズ・状態を並べます。「使う」を押すとエンジン本体とモデルをまとめてダウンロードして切り替えます。この PC へのおすすめ（精度重視・速さ重視・日本語特化）、直近の音声入力を複数モデルで認識して並べる聞き比べ、ダウンロードの一元表示、取得済みモデルの容量表示と削除もここにあります
   - クラウド: OpenAI互換 `audio/transcriptions` API（OpenAI / Groq など）
 - **AI整形プロバイダ切替**
   - Anthropic API（Claude Haiku 等）

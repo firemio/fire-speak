@@ -516,6 +516,118 @@ async fn test_stt(app: AppHandle) -> Result<String, String> {
     }
 }
 
+/// One model for the comparison (v0.20): an engine, and for engine "qwen"
+/// its model.
+#[derive(serde::Deserialize)]
+struct CompareChoice {
+    engine: String,
+    qwen_model: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct CompareResult {
+    engine: String,
+    qwen_model: Option<String>,
+    text: String,
+    /// Transcription time, model load excluded.
+    ms: u64,
+    error: Option<String>,
+}
+
+/// Length in seconds of the last dictation kept for the comparison.
+#[tauri::command]
+fn last_recording_secs() -> Option<f32> {
+    // 16 kHz mono 16-bit after a 44-byte header
+    pipeline::last_wav().map(|w| w.len().saturating_sub(44) as f32 / 32_000.0)
+}
+
+fn kill_engine_server(app: &AppHandle, engine: &str) {
+    match engine {
+        "cloud" => {}
+        "qwen" => qwen::kill(app),
+        e if crisp::is_crisp_engine(e) => crisp::kill(app),
+        e if speechcpp::is_speech_engine(e) => speechcpp::kill(app),
+        _ => setup::kill_server(app),
+    }
+}
+
+fn prewarm_engine(app: &AppHandle, engine: &str) {
+    match engine {
+        "cloud" => {}
+        "qwen" => qwen::prewarm(app),
+        e if crisp::is_crisp_engine(e) => crisp::prewarm(app),
+        e if speechcpp::is_speech_engine(e) => speechcpp::prewarm(app),
+        _ => setup::prewarm(app),
+    }
+}
+
+/// Run the last dictation through each chosen model, one after another
+/// (v0.20). Each model's server is loaded untimed first, then timed on the
+/// recording; servers of models other than the active one are stopped after
+/// their turn so GPU memory is freed, and the active engine is warmed again
+/// at the end. No vocabulary hint: the raw recognition is compared.
+#[tauri::command]
+async fn compare_last(app: AppHandle, choices: Vec<CompareChoice>) -> Result<Vec<CompareResult>, String> {
+    let wav = pipeline::last_wav().ok_or_else(|| "ERR_NO_RECORDING".to_string())?;
+    let base = app.state::<AppState>().settings.lock().unwrap().clone();
+    let silence = audio::wav_bytes(&vec![0i16; 8000])?;
+    let mut out = Vec::new();
+    for (i, c) in choices.into_iter().enumerate() {
+        let _ = app.emit("compare-progress", i);
+        let mut s = base.clone();
+        s.stt.engine = c.engine.clone();
+        if let Some(m) = &c.qwen_model {
+            s.stt.qwen.model = m.clone();
+        }
+        let active =
+            s.stt.engine == base.stt.engine && (s.stt.engine != "qwen" || s.stt.qwen.model == base.stt.qwen.model);
+        if s.stt.engine != "cloud" {
+            // load the model untimed; errors resurface on the real run
+            let _ = stt::transcribe(&app, &s, silence.clone(), None).await;
+        }
+        let t0 = std::time::Instant::now();
+        let r = stt::transcribe(&app, &s, wav.clone(), None).await;
+        let ms = t0.elapsed().as_millis() as u64;
+        let (text, error) = match r {
+            Ok(t) => (t.text.trim().to_string(), None),
+            Err(e) => (String::new(), Some(e)),
+        };
+        out.push(CompareResult { engine: c.engine, qwen_model: c.qwen_model, text, ms, error });
+        if !active {
+            kill_engine_server(&app, &s.stt.engine);
+        }
+    }
+    prewarm_engine(&app, &base.stt.engine);
+    Ok(out)
+}
+
+/// Delete an installed model (v0.20, the storage card). `family` is
+/// "whisper" | "qwen" | "crisp" | "speech". The model in use is refused.
+#[tauri::command]
+fn delete_model(app: AppHandle, family: String, id: String) -> Result<(), String> {
+    let s = app.state::<AppState>().settings.lock().unwrap().clone();
+    let in_use = match family.as_str() {
+        "whisper" => {
+            s.stt.engine == "local"
+                && setup::resolve_model_path(&app, &s)
+                    .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                    .is_some_and(|n| n == format!("ggml-{id}.bin"))
+        }
+        "qwen" => s.stt.engine == "qwen" && s.stt.qwen.model == id,
+        _ => s.stt.engine == id,
+    };
+    if in_use {
+        return Err("ERR_MODEL_IN_USE".to_string());
+    }
+    match family.as_str() {
+        "whisper" => setup::delete_model(&app, &id),
+        "qwen" => qwen::delete_model(&app, &id),
+        "crisp" => crisp::delete_model(&app, &id),
+        "speech" => speechcpp::delete_model(&app, &id),
+        _ => Err(format!("ERR_INTERNAL|unknown family: {family}")),
+    }
+}
+
 #[tauri::command]
 async fn test_llm(app: AppHandle, provider_id: String) -> Result<String, String> {
     let provider = {
@@ -804,6 +916,9 @@ pub fn run() {
             copy_text,
             test_stt,
             test_llm,
+            last_recording_secs,
+            compare_last,
+            delete_model,
             setup_status,
             download_whisper_server,
             download_model,
