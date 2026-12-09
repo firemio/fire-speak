@@ -437,6 +437,12 @@ pub async fn ensure_server(app: AppHandle) -> Result<u16, String> {
         .lock()
         .unwrap()
         .clone();
+    ensure_server_for(app, settings).await
+}
+
+/// `ensure_server` for given settings rather than the saved ones: a dictation
+/// passes its own snapshot, the model comparison (v0.20) another model's.
+pub async fn ensure_server_for(app: AppHandle, settings: Settings) -> Result<u16, String> {
     tokio::task::spawn_blocking(move || ensure_server_blocking(&app, &settings))
         .await
         .map_err(|e| format!("ERR_INTERNAL|server start: {e}"))?
@@ -558,6 +564,26 @@ fn health(port: u16) -> Option<u16> {
         .ok()
 }
 
+/// Delete `id`'s model file, and its mmproj unless another installed model
+/// uses the same one (v0.20, the storage card). The server is stopped first.
+pub fn delete_model(app: &AppHandle, id: &str) -> Result<(), String> {
+    let m = model_def(id).ok_or_else(|| format!("ERR_INTERNAL|unknown model: {id}"))?;
+    kill(app);
+    let dir = setup::models_dir(app)?;
+    let model = dir.join(m.model_file);
+    if model.exists() {
+        std::fs::remove_file(&model).map_err(|e| format!("ERR_FILE_IO|delete model: {e}"))?;
+    }
+    let shared = MODELS
+        .iter()
+        .any(|o| o.id != m.id && o.mmproj_file == m.mmproj_file && dir.join(o.model_file).exists());
+    let mmproj = dir.join(m.mmproj_file);
+    if !shared && mmproj.exists() {
+        std::fs::remove_file(&mmproj).map_err(|e| format!("ERR_FILE_IO|delete mmproj: {e}"))?;
+    }
+    Ok(())
+}
+
 pub fn kill(app: &AppHandle) {
     let taken = SERVER.lock().ok().and_then(|mut g| g.take());
     if let Some(mut m) = taken {
@@ -648,7 +674,7 @@ pub async fn transcribe(
     wav: Vec<u8>,
     prompt: Option<&str>,
 ) -> Result<crate::stt::Transcript, String> {
-    let port = ensure_server(app.clone()).await?;
+    let port = ensure_server_for(app.clone(), settings.clone()).await?;
     let family = family_of(&settings.stt.qwen.model);
     transcribe_at(port, family, &settings.language, wav, prompt).await
 }

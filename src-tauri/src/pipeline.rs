@@ -14,6 +14,14 @@ use tauri::{AppHandle, Emitter, Manager};
 /// the settings capture field can observe raw key events. The UI record button
 /// (`toggle_recording` -> `toggle`) is unaffected.
 static HOTKEY_SUSPENDED: AtomicBool = AtomicBool::new(false);
+
+/// The last dictation's audio (16 kHz mono WAV), kept in memory only, for the
+/// model comparison (v0.20). Replaced by each dictation; never written to disk.
+static LAST_WAV: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
+pub fn last_wav() -> Option<Vec<u8>> {
+    LAST_WAV.lock().ok().and_then(|g| g.clone())
+}
 /// OS auto-repeat guard: a press is handled only on the false->true
 /// transition; the matching release resets it. Lives in this shared dispatch
 /// layer so both the plugin path and the hook path are covered.
@@ -721,6 +729,9 @@ async fn run_pipeline(
         });
     }
     let wav = crate::audio::wav_bytes(&samples)?;
+    if let Ok(mut g) = LAST_WAV.lock() {
+        *g = Some(wav.clone());
+    }
 
     // Context (v0.11): clipboard history, read before step 4 overwrites the
     // clipboard with our output. Feeds both the STT prompt and the LLM.

@@ -134,7 +134,14 @@
             </div>
           </div>
 
-          <h2 class="section-heading" data-i18n="stt.engineHeading">音声認識エンジン</h2>
+          <!-- v0.20: three picks for this PC; each card is a "use" button -->
+          <div class="section-heading-row" id="reco-heading">
+            <h2 class="section-heading" data-i18n="stt.recoHeading">この PC へのおすすめ</h2>
+            <span class="hint" id="reco-detected"></span>
+          </div>
+          <div class="reco-grid" id="reco-cards"></div>
+
+          <h2 class="section-heading" data-i18n="stt.modelsHeading">モデル一覧</h2>
           <div class="card engine-compare" id="stt-engine-seg">
             <div class="engine-sort">
               <span class="field-label" data-i18n="stt.sortBy">並び順</span>
@@ -143,6 +150,12 @@
                 <button type="button" data-sort="speed" data-i18n="stt.sortSpeed">速さ順 (CPU)</button>
                 <button type="button" data-sort="size" data-i18n="stt.sortSize">軽さ順</button>
               </div>
+              <div class="segmented engine-sort-seg" id="engine-filter-seg">
+                <button type="button" data-filter="all" data-i18n="stt.filterAll">すべて</button>
+                <button type="button" data-filter="ja" data-i18n="stt.filterJa">日本語専用</button>
+                <button type="button" data-filter="multi" data-i18n="stt.filterMulti">多言語</button>
+                <button type="button" data-filter="have" data-i18n="stt.filterHave">取得済み</button>
+              </div>
             </div>
             <div class="engine-row engine-head" aria-hidden="true">
               <span></span>
@@ -150,6 +163,7 @@
               <span data-col="accuracy" data-i18n="stt.colError">誤り率（短いほど正確）</span>
               <span data-col="speed" data-i18n="stt.colCpu">CPU 処理時間（短いほど速い）</span>
               <span data-col="size" data-i18n="stt.colSize">サイズ</span>
+              <span class="engine-state" data-i18n="stt.colState">状態</span>
             </div>
             <div id="engine-rows"></div>
           </div>
@@ -245,7 +259,7 @@
               </div>
             </div>
 
-            <div class="card">
+            <div class="card" id="qwen-model-card">
               <div class="card-title" data-i18n="sys.model">モデル</div>
               <div class="model-select-list" id="qwen-model-list"></div>
             </div>
@@ -291,8 +305,8 @@
               </div>
             </div>
 
-            <div class="card">
-              <div class="card-title" data-i18n="stt.crispModel">モデル</div>
+            <!-- v0.20: one row per model in the list above; the card stays for its hint -->
+            <div class="card" id="crisp-model-card">
               <div class="hint" id="crisp-model-hint"></div>
               <div class="model-select-list" id="crisp-model-list"></div>
             </div>
@@ -338,8 +352,7 @@
               </div>
             </div>
 
-            <div class="card">
-              <div class="card-title" data-i18n="stt.crispModel">モデル</div>
+            <div class="card" id="speech-model-card">
               <div class="hint" id="speech-model-hint"></div>
               <div class="model-select-list" id="speech-model-list"></div>
             </div>
@@ -396,6 +409,37 @@
             <button class="btn" id="btn-engine-settings" type="button" aria-expanded="false"></button>
             <button class="btn" id="btn-test-stt" data-i18n="stt.testBtn">🔌 接続テスト</button>
             <span class="test-result" id="stt-test-result"></span>
+          </div>
+
+          <!-- v0.20: one recording through several models, side by side -->
+          <h2 class="section-heading" data-i18n="cmp.heading">聞き比べ</h2>
+          <div class="card cmp-card">
+            <div class="hint" data-i18n="cmp.hint">直近の音声入力を、選んだモデルで順番に認識して並べます。録音はメモリ上にだけあり、保存されません。</div>
+            <div class="cmp-picks" id="cmp-picks"></div>
+            <div class="hint" id="cmp-none" data-i18n="cmp.none" hidden>使えるモデルがまだありません。モデル一覧で取得してください</div>
+            <div class="cmp-actions">
+              <button class="btn btn-primary" type="button" id="btn-compare"></button>
+              <span class="hint" id="cmp-no-recording" data-i18n="cmp.noRecording" hidden>まず、いつもどおりに 1 回音声入力してください</span>
+            </div>
+            <div class="cmp-results" id="cmp-results" hidden></div>
+          </div>
+
+          <div class="hub-grid">
+            <div class="card">
+              <div class="card-title" data-i18n="dl.heading">ダウンロード</div>
+              <div class="dl-list" id="dl-list"></div>
+              <div class="hint" id="dl-empty" data-i18n="dl.empty">進行中のダウンロードはありません</div>
+            </div>
+            <div class="card">
+              <div class="card-title-row">
+                <div class="card-title" data-i18n="storage.heading">ストレージ</div>
+                <span class="hint" id="storage-total"></span>
+              </div>
+              <div class="storage-bar" id="storage-bar"></div>
+              <div class="storage-list" id="storage-list"></div>
+              <div class="hint" id="storage-empty" data-i18n="storage.empty">取得済みのモデルはありません</div>
+              <div class="hint storage-note" data-i18n="storage.note">使用中のモデルは削除できません。エンジン本体（各 30 MB 前後、whisper の CUDA 版は約 650 MB）は含みません</div>
+            </div>
           </div>
         </section>
 

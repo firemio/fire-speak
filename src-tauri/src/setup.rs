@@ -608,6 +608,12 @@ pub async fn ensure_server(app: AppHandle) -> Result<u16, String> {
         .lock()
         .unwrap()
         .clone();
+    ensure_server_for(app, settings).await
+}
+
+/// `ensure_server` for given settings rather than the saved ones: a dictation
+/// passes its own snapshot, the model comparison (v0.20) another model's.
+pub async fn ensure_server_for(app: AppHandle, settings: Settings) -> Result<u16, String> {
     tokio::task::spawn_blocking(move || ensure_server_blocking(&app, &settings))
         .await
         .map_err(|e| format!("ERR_INTERNAL|server start: {e}"))?
@@ -913,6 +919,34 @@ fn assign_kill_on_close_job(child: &Child) -> Result<win32job::Job, String> {
 pub(crate) fn tcp_ok(port: u16, timeout: Duration) -> bool {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
     std::net::TcpStream::connect_timeout(&addr, timeout).is_ok()
+}
+
+/// Delete a managed whisper model `ggml-<name>.bin` and its NPU / OpenVINO
+/// encoder caches (v0.20, the storage card). The server is stopped first.
+pub fn delete_model(app: &AppHandle, name: &str) -> Result<(), String> {
+    let safe = !name.is_empty()
+        && !name.contains("..")
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+    if !safe {
+        return Err(format!("ERR_INTERNAL|bad model name: {name}"));
+    }
+    kill_server(app);
+    let dir = models_dir(app)?;
+    let model = dir.join(format!("ggml-{name}.bin"));
+    if model.exists() {
+        std::fs::remove_file(&model).map_err(|e| format!("ERR_FILE_IO|delete model: {e}"))?;
+    }
+    let prefix = format!("ggml-{name}-encoder");
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for e in entries.flatten() {
+            let hit = e.file_name().to_str().is_some_and(|n| n.starts_with(&prefix));
+            if hit {
+                let p = e.path();
+                let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Kill the managed whisper-server, if any.
