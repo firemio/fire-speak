@@ -2031,7 +2031,7 @@ function buildProviderCard(provider: LlmProvider): HTMLElement {
   modelInput.type = "text";
   modelInput.spellcheck = false;
   modelInput.value = provider.model;
-  modelInput.placeholder = "claude-haiku-4-5";
+  modelInput.placeholder = "claude-haiku-5-5";
   modelInput.addEventListener("input", () => {
     provider.model = modelInput.value.trim();
     scheduleSave();
@@ -2109,7 +2109,7 @@ function buildProviderCard(provider: LlmProvider): HTMLElement {
 // presets). Ollama mirrors `settings::ollama_provider` in the backend.
 const LLM_PRESETS: Record<string, Omit<LlmProvider, "id" | "api_key">> = {
   poolside: { name: "Laguna S 2.1 (Poolside)", kind: "openai", base_url: "https://inference.poolside.ai/v1", model: "poolside/laguna-s-2.1" },
-  anthropic: { name: "Claude (Anthropic)", kind: "anthropic", base_url: "https://api.anthropic.com", model: "claude-haiku-4-5" },
+  anthropic: { name: "Claude (Anthropic)", kind: "anthropic", base_url: "https://api.anthropic.com", model: "claude-haiku-5-5" },
   openai: { name: "OpenAI", kind: "openai", base_url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
   openrouter: { name: "Laguna S 2.1 (OpenRouter free)", kind: "openai", base_url: "https://openrouter.ai/api/v1", model: "poolside/laguna-s-2.1:free" },
   groq: { name: "Groq", kind: "openai", base_url: "https://api.groq.com/openai/v1", model: "openai/gpt-oss-120b" },

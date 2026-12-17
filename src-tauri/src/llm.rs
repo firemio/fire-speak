@@ -127,6 +127,9 @@ async fn chat_anthropic(
     if let Some(sys) = system {
         body["system"] = serde_json::json!(sys);
     }
+    if anthropic_thinking_off(&provider.model) {
+        body["thinking"] = serde_json::json!({ "type": "disabled" });
+    }
     let resp = client()?
         .post(&url)
         .header("x-api-key", provider.api_key.trim())
@@ -148,10 +151,32 @@ async fn chat_anthropic(
     }
     let v: serde_json::Value = serde_json::from_str(&text)
         .map_err(|e| format!("ERR_LLM_NETWORK|invalid response: {e}"))?;
-    v["content"][0]["text"]
-        .as_str()
-        .map(|s| s.to_string())
-        .ok_or_else(|| "ERR_LLM_NETWORK|no text in response".to_string())
+    anthropic_text(&v).ok_or_else(|| "ERR_LLM_NETWORK|no text in response".to_string())
+}
+
+/// Haiku 5.5 thinks by default (adaptive, effort medium). Cleaning up a
+/// dictation needs no reasoning, so turn it off for the latency (v0.21.0);
+/// Haiku 5.x accepts `disabled` at its default effort. Other models keep
+/// their defaults: Opus 5.5 / Sonnet 5.5 reject `disabled` with a 400.
+fn anthropic_thinking_off(model: &str) -> bool {
+    model.trim().starts_with("claude-haiku-5")
+}
+
+/// The reply's text, joined from its `text` blocks (v0.21.0). Current Claude
+/// models put a `thinking` block first, so `content[0].text` was missing and
+/// the call failed with "no text in response".
+fn anthropic_text(v: &serde_json::Value) -> Option<String> {
+    let blocks = v["content"].as_array()?;
+    let texts: Vec<&str> = blocks
+        .iter()
+        .filter(|b| b["type"] == "text")
+        .filter_map(|b| b["text"].as_str())
+        .collect();
+    if texts.is_empty() {
+        None
+    } else {
+        Some(texts.concat())
+    }
 }
 
 async fn chat_openai(
@@ -225,5 +250,26 @@ mod tests {
         // the user may dictate these themselves
         assert!(!looks_like_meta_reply("dictation タグを外す", "dictation タグを外す。"));
         assert!(!looks_like_meta_reply("{{name}} を差し込む", "{{name}} を差し込む。"));
+    }
+
+    #[test]
+    fn anthropic_text_skips_thinking_blocks() {
+        let v = serde_json::json!({ "content": [
+            { "type": "thinking", "thinking": "", "signature": "x" },
+            { "type": "text", "text": "明日は雨です。" }
+        ]});
+        assert_eq!(anthropic_text(&v).as_deref(), Some("明日は雨です。"));
+        let v = serde_json::json!({ "content": [{ "type": "text", "text": "OK" }] });
+        assert_eq!(anthropic_text(&v).as_deref(), Some("OK"));
+        let v = serde_json::json!({ "content": [{ "type": "thinking", "thinking": "" }] });
+        assert_eq!(anthropic_text(&v), None);
+    }
+
+    #[test]
+    fn thinking_is_turned_off_only_for_haiku_5() {
+        assert!(anthropic_thinking_off("claude-haiku-5-5"));
+        assert!(!anthropic_thinking_off("claude-haiku-4-5"));
+        assert!(!anthropic_thinking_off("claude-opus-5-5"));
+        assert!(!anthropic_thinking_off("claude-sonnet-5-5"));
     }
 }

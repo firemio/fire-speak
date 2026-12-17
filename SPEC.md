@@ -41,7 +41,7 @@ serde は全フィールド `#[serde(default = ...)]` で欠損に耐えるこ�
     "active_provider_id": "anthropic",
     "providers": [
       { "id": "anthropic", "name": "Claude (Anthropic)", "kind": "anthropic",
-        "base_url": "https://api.anthropic.com", "api_key": "", "model": "claude-haiku-4-5" },
+        "base_url": "https://api.anthropic.com", "api_key": "", "model": "claude-haiku-5-5" },
       { "id": "laguna", "name": "Laguna S 2.1 (OpenRouter free)", "kind": "openai",
         "base_url": "https://openrouter.ai/api/v1", "api_key": "", "model": "poolside/laguna-s-2.1:free" }
     ]
@@ -1170,3 +1170,10 @@ v0.14 と同じ 8 文・同じ正規化、llama.cpp b12110 Vulkan。処理時間
 - モデル（GGUF）は変わらない（上流: 「published GGUFs need no update」）。サーバーの引数（`--server -m --host --port -t -ng`）とアーカイブの構成も同じ。
 - アセットの SHA-256 は、ダウンロードしたファイルの実測値と GitHub リリースページの digest の一致を確認した。
 - 既存のインストール（BUILD が v0.8.57）は `server_current` が偽になり、次の prewarm かセットアップで v0.8.60 に入れ替わる。
+
+# v0.21.0 追加仕様: Claude Haiku 5.5 プリセット / 思考ブロックを含む応答の読み取り
+
+- Claude（Anthropic）プリセット（`LLM_PRESETS.anthropic`）と初回起動の既定プロバイダ（`settings::default_providers`）のモデルを `claude-haiku-4-5` → **`claude-haiku-5-5`** に変更。モデル欄のプレースホルダーも同じ。料金は入力 $0.10 / 出力 $0.50（100 万トークンあたり、10 万トークン以下のプロンプト。Haiku 4.5 は $1 / $5）。既存ユーザーの設定は変更しない（Haiku 4.5 は引き続き提供されている）。
+- `llm::chat_anthropic` の応答は `content` 配列のうち `type: "text"` のブロックを順に連結して読む（`anthropic_text`）。現行の Claude モデル（Haiku 5.5 / Sonnet 5.5 / Opus 5.5 など）は既定で思考が有効で、先頭に `thinking` ブロック（既定では中身が空）が来るため、従来の `content[0].text` では「no text in response」で失敗していた。
+- モデル名が `claude-haiku-5` で始まるときは `thinking: {"type": "disabled"}` を送る（`anthropic_thinking_off`）。整形に推論は不要で、遅延を減らすため。Haiku 5.x は既定の effort（medium）で `disabled` を受け付ける。Opus 5.5 / Sonnet 5.5 は `disabled` を 400 で拒否するので送らない（既定のまま、テキストブロックだけ読む）。
+- `anthropic-version` は `2023-06-01` のまま。UI 文言の追加なし。

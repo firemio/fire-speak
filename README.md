@@ -35,7 +35,7 @@ Linux は[Linux でのインストール](#linux-でのインストール)を必
   - ローカル: Qwen3-ASR・NVIDIA Nemotron 3.5 Transcribe（llama.cpp）、Parakeet 日本語版・Cohere Transcribe 2 / 2 Nano（CrispASR。Nano は 0.45B と小さく、CPU だけでも最速クラス）、Haas-ja v1.0・ReazonSpeech v2（speech.cpp。Haas は用語辞書をカスタム語彙として使えます）。GPU の無い古めのノート PC には Parakeet が軽くて正確です。Nemotron は最も正確ですが 19GB あり、メモリ 32GB 以上の PC 向けです。音声認識タブは全モデルを 1 つの一覧にまとめ、精度・速さ・サイズ・状態を並べます。「使う」を押すとエンジン本体とモデルをまとめてダウンロードして切り替えます。この PC へのおすすめ（精度重視・速さ重視・日本語特化）、直近の音声入力を複数モデルで認識して並べる聞き比べ、ダウンロードの一元表示、取得済みモデルの容量表示と削除もここにあります
   - クラウド: OpenAI互換 `audio/transcriptions` API（OpenAI / Groq など）
 - **AI整形プロバイダ切替**
-  - Anthropic API（Claude Haiku 等）
+  - Anthropic API（プリセットは Claude Haiku 5.5。Haiku 4.5 の約 1/10 の料金。Opus / Sonnet などほかの Claude モデルも指定可）
   - OpenAI互換 chat/completions（Poolside の Laguna S 2.1、OpenRouter 無料枠、Groq、Ollama ローカル等）。プリセットからワンクリック追加
 - **モード**: 整形 / そのまま / 英語に翻訳 / 日本語に翻訳 / ターミナルコマンド / ビジネス文体 + カスタム追加可。トレイメニューからワンクリック切替
 - **録音HUD**: フォーカスを奪わない波形オーバーレイ。**リアルタイム字幕**で話している途中のテキストが流れます（設定でオフ可）
