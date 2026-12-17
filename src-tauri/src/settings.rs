@@ -408,7 +408,7 @@ fn default_providers() -> Vec<LlmProvider> {
             kind: "anthropic".to_string(),
             base_url: "https://api.anthropic.com".to_string(),
             api_key: String::new(),
-            model: "claude-haiku-4-5".to_string(),
+            model: "claude-haiku-5-5".to_string(),
         },
         LlmProvider {
             id: "laguna".to_string(),
