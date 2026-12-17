@@ -75,28 +75,32 @@ pub fn is_crisp_engine(engine: &str) -> bool {
 /// Pinned CrispASR release. Windows x64 / Linux x64 use the Vulkan build
 /// (it also carries the CPU backend, `-ng` forces it); Linux arm64 has only
 /// a CPU build. There is no Windows arm64 build.
-const CRISP_TAG: &str = "v0.8.57";
+/// v0.20.1: v0.8.60 fixes Cohere Transcribe 2 repeating or looping on
+/// Japanese (#670, #672-#674) and matches its audio front end to the
+/// reference (#677); the published GGUFs are unchanged. Installs of another
+/// build are swapped through the BUILD file.
+const CRISP_TAG: &str = "v0.8.60";
 
 fn crisp_asset() -> Option<(&'static str, &'static str)> {
     #[cfg(all(windows, target_arch = "x86_64"))]
     {
         Some((
             "crispasr-windows-x86_64-vulkan.zip",
-            "71170db79c9d0e42f1d652a98eabca19198e5eaceb517201437c9d28a38db568",
+            "2cc6efa693eb5bec9cc9bce2d46f4c9e88c6af8d851b571d1f2839358fccdb3d",
         ))
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     {
         Some((
             "crispasr-linux-x86_64-vulkan.tar.gz",
-            "91b77cb22ad0f9a5a6ec292655525c7a0181dbc8c192957a5655279217ef0f60",
+            "eb41ae6b455bce01e4e238260b29c3697b9e0c0e65af4b2e97856cc17abb8ab5",
         ))
     }
     #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
     {
         Some((
             "crispasr-linux-arm64.tar.gz",
-            "d4fd9a8e3dc8e3e7901ae8c456fe04681b4c2185f70285692902b7e22c31cb22",
+            "187aab59f04cffca9891bbe28a9daa585a9bc4b806ed19d13753cb333187e6b7",
         ))
     }
     #[cfg(not(any(
