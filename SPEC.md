@@ -1163,3 +1163,10 @@ v0.14 と同じ 8 文・同じ正規化、llama.cpp b12110 Vulkan。処理時間
 - ストレージ: 取得済みモデルを容量の大きい順に、帯グラフと一覧で表示し、削除できる（確認ダイアログあり）。使用中のモデルは削除できない（`ERR_MODEL_IN_USE`）。エンジン本体は一覧に含めない。
   - `delete_model(family, id)`: family は whisper / qwen / crisp / speech。そのエンジンのサーバーを止めてからファイルを消す。whisper は `ggml-<名前>.bin` と NPU / OpenVINO エンコーダ（`ggml-<名前>-encoder*`）、Qwen は mmproj を他の取得済みモデルが共有していなければ一緒に消す。
 - ロケール 12 言語に、おすすめ・絞り込み・状態・ダウンロード・ストレージ・聞き比べの文言を追加。
+
+# v0.20.1 追加仕様: CrispASR v0.8.60
+
+- CrispASR を v0.8.57 → **v0.8.60**（2026-12-15）に更新。Cohere Transcribe 2 の日本語での繰り返し・ループの修正（#670、#672〜#674: ループした区間の再試行・分割デコード）と、音声の前処理を参照実装（transformers）に合わせる修正（#677）を含む。Parakeet / Qwen3 系のデコーダ高速化（view-KV）も入る。
+- モデル（GGUF）は変わらない（上流: 「published GGUFs need no update」）。サーバーの引数（`--server -m --host --port -t -ng`）とアーカイブの構成も同じ。
+- アセットの SHA-256 は、ダウンロードしたファイルの実測値と GitHub リリースページの digest の一致を確認した。
+- 既存のインストール（BUILD が v0.8.57）は `server_current` が偽になり、次の prewarm かセットアップで v0.8.60 に入れ替わる。
