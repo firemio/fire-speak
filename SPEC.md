@@ -1177,3 +1177,14 @@ v0.14 と同じ 8 文・同じ正規化、llama.cpp b12110 Vulkan。処理時間
 - `llm::chat_anthropic` の応答は `content` 配列のうち `type: "text"` のブロックを順に連結して読む（`anthropic_text`）。現行の Claude モデル（Haiku 5.5 / Sonnet 5.5 / Opus 5.5 など）は既定で思考が有効で、先頭に `thinking` ブロック（既定では中身が空）が来るため、従来の `content[0].text` では「no text in response」で失敗していた。
 - モデル名が `claude-haiku-5` で始まるときは `thinking: {"type": "disabled"}` を送る（`anthropic_thinking_off`）。整形に推論は不要で、遅延を減らすため。Haiku 5.x は既定の effort（medium）で `disabled` を受け付ける。Opus 5.5 / Sonnet 5.5 は `disabled` を 400 で拒否するので送らない（既定のまま、テキストブロックだけ読む）。
 - `anthropic-version` は `2023-06-01` のまま。UI 文言の追加なし。
+
+# v0.22.0 追加仕様: Haas-ja v1.5 (speech.cpp v0.20.0)
+
+- 新エンジン `haas15`: Haas-ja v1.5（Third Intelligence、FastConformer + TDT 629M、Apache-2.0、2026-12）。v1.0 の後継で、上流の asr-ja-bench v2.0 で CER strict 5.11%（v1.0 は 6.00%）、雑音ベンチ（SNR 0〜30 dB 平均）で 6.07% → 5.07%。speech.cpp の表では FLEURS ja CER 5.2%（v1.0 は 6.1%）、速さは同じ。
+  - モデル: `sakasegawa/Haas-ja-v1.5-GGUF` @ddee7137 の `Haas-629M-ja-v1.5-Q8_0.gguf`（683,840,800 バイト、SHA-256 `33e969d6…a294b`）。コミットと SHA-256 は speech.cpp v0.20.0 の `tools/catalog/catalog.json`、Hugging Face API（`sha` と `lfs.sha256`）、実ダウンロードの 3 つで一致を確認した。
+  - カスタム語彙（`keywords[]`、書式 `表記=読み,読み`）は v1.0 と同じ形で渡す（`speechcpp::takes_keywords`）。`transcript_mode`（既定 `verbatim`）・`voice`・`chunk_size_ms` は送らない（フィラー除去は従来どおり AI 整形が行う）。
+  - 比較表は上流の数値から推定（≈）: 誤り率は v1.0 の 1.8 → 1.5、CPU 時間は v1.0 と同じ。日本語のおすすめ（CrispASR が無い環境）は `haas` → `haas15`。`haas` と `reazon` は従来どおり残す。
+- speech.cpp を v0.11.0 → **v0.20.0**（2026-12-19）に更新。アーカイブ名（`speech-<ver>-<platform>.zip`）・構成・`speech serve` の引数は同じ。Haas-ja v1.0 と ReazonSpeech v2 の GGUF は v0.20.0 の catalog でも同じ SHA-256（再ダウンロード不要）。アセットの SHA-256 は SHA256SUMS と実ダウンロードの一致を確認した。
+- インストール先に `BUILD`（タグ）を書く。`BUILD` が `SPEECH_TAG` と違う（v0.11.0 の既存インストールは `BUILD` 無し）ときは未インストール扱いにし、speech.cpp エンジン選択中の prewarm で自動的に入れ替える（CrispASR と同じ仕組み）。
+- 確認（2026-12-21、Linux x64 CPU ビルド、4 スレッド）: JSUT basic5000 の 4 文を `speech serve` + v1.5 Q8_0 で認識し、句読点つきで正しく書き起こせた（3〜5 秒の音声で 0.3〜0.46 秒）。`keywords[]` 付き、無音（空文字を返す）も 200。
+

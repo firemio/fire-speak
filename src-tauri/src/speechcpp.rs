@@ -8,6 +8,9 @@
 //!   4.4% vs. parakeet-ja 5.0%), with punctuation, and the only local engine
 //!   that takes a custom vocabulary (`keywords[]`), which the term dictionary
 //!   feeds.
+//! - engine "haas15" (v0.22): Haas-ja v1.5 (Third Intelligence, 629M), the
+//!   successor of v1.0 (FLEURS ja CER 5.2% vs. 6.1% upstream, same speed),
+//!   with the same custom vocabulary. Needs speech.cpp 0.20.0+.
 //! - engine "reazon": ReazonSpeech v2 (reazon-research, NeMo RNN-T 619M),
 //!   trained on Japanese TV, with punctuation.
 //!
@@ -31,7 +34,7 @@ pub struct SpeechModel {
     /// Same as the `stt.engine` value that uses it.
     pub id: &'static str,
     repo: &'static str,
-    /// Hugging Face commit the file is pinned to (speech.cpp 0.11.0's catalog).
+    /// Hugging Face commit the file is pinned to (speech.cpp's catalog).
     rev: &'static str,
     file: &'static str,
     sha256: &'static str,
@@ -41,7 +44,9 @@ pub struct SpeechModel {
 /// Q8_0 conversions by the speech.cpp author; repository, commit and SHA-256
 /// from `tools/catalog/catalog.json` of speech.cpp v0.11.0 (its default
 /// type for both, checked against the official NeMo text upstream). The Haas
-/// file must be from 0.9.4 or later to hold the custom vocabulary.
+/// file must be from 0.9.4 or later to hold the custom vocabulary. Haas-ja
+/// v1.5 (v0.22): from speech.cpp v0.20.0's catalog, checked against the
+/// Hugging Face API (commit and LFS SHA-256) and a download.
 pub const MODELS: &[SpeechModel] = &[
     SpeechModel {
         id: "haas",
@@ -50,6 +55,14 @@ pub const MODELS: &[SpeechModel] = &[
         file: "Haas-616M-ja-v1.0-Q8_0.gguf",
         sha256: "cd5f60b2f1c411404b83fca4a65e3ce30a26d9e951b6a346529e65f22758afeb",
         size_mb: 626,
+    },
+    SpeechModel {
+        id: "haas15",
+        repo: "sakasegawa/Haas-ja-v1.5-GGUF",
+        rev: "ddee7137f2df76c246607664c136d2a29aba30a2",
+        file: "Haas-629M-ja-v1.5-Q8_0.gguf",
+        sha256: "33e969d6609e7f511b2bdadbbe32630ce86ec68f179c9d8ee51639d07aea294b",
+        size_mb: 652,
     },
     SpeechModel {
         id: "reazon",
@@ -71,8 +84,13 @@ pub fn is_speech_engine(engine: &str) -> bool {
 /// Linux x64 has a Vulkan build, which does not start without
 /// `libvulkan.so.1`, and a CPU build; the installer picks by the loader, as
 /// upstream's `install.sh` does. No arm64 builds (Windows or Linux).
-const SPEECH_TAG: &str = "v0.11.0";
-const SPEECH_VERSION: &str = "0.11.0";
+///
+/// v0.22: 0.20.0 is the first release with Haas-ja v1.5. The Haas-ja v1.0
+/// and ReazonSpeech v2 files are unchanged (same SHA-256 in its catalog), as
+/// are `speech serve`'s flags and the archives' layout. Installs of 0.11.0
+/// have no BUILD file, count as not installed and are replaced.
+const SPEECH_TAG: &str = "v0.20.0";
+const SPEECH_VERSION: &str = "0.20.0";
 
 /// (platform, SHA-256 from the release's SHA256SUMS)
 fn speech_asset() -> Option<(&'static str, &'static str)> {
@@ -80,7 +98,7 @@ fn speech_asset() -> Option<(&'static str, &'static str)> {
     {
         Some((
             "windows-x64-vulkan",
-            "b64f498179fc46d08149317eaea9fe6f24e6fa0cd194557b374c97e76ccc9c67",
+            "cf375bfb105aa46ec982c041cd03826d7ff8aff98e31d2cc5cb103bafa3f30c2",
         ))
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -88,12 +106,12 @@ fn speech_asset() -> Option<(&'static str, &'static str)> {
         Some(if crate::hw::get().vulkan {
             (
                 "linux-x64-vulkan",
-                "9c01a35a0c79d36ca29abe379029c71b0cfb950cbc9da835863f5f7d28c81ae8",
+                "5f674b2d7ea2303a75f85f28255b30738c66922c9538e5f45c7eb2ad93265389",
             )
         } else {
             (
                 "linux-x64-cpu",
-                "9acb8becee605c7bb190d7f56d4d9212232ec311df63735b1938cc86bc4257a1",
+                "656efca32843612ef119de566b90fbe0599b9d451b647144cdb102903b2ac7e9",
             )
         })
     }
@@ -105,6 +123,9 @@ fn speech_asset() -> Option<(&'static str, &'static str)> {
 
 /// Written next to the exe at install: the platform of the build installed.
 const BUILD_MARKER: &str = "fire-speak-build.txt";
+
+/// Written in the install folder with its tag (v0.22).
+const BUILD_FILE: &str = "BUILD";
 
 const HEALTH_TIMEOUT_SECS: u64 = 120;
 const STT_TIMEOUT_SECS: u64 = 120;
@@ -162,8 +183,27 @@ fn find_exe(dir: &Path) -> Option<PathBuf> {
     dirs.iter().find_map(|d| find_exe(d))
 }
 
+/// The installed build, if it is the pinned one (`SPEECH_TAG`). Builds from
+/// before v0.22 have no BUILD file and cannot run Haas-ja v1.5, so they count
+/// as not installed and are replaced.
 fn server_path(app: &AppHandle) -> Option<PathBuf> {
+    server_path_any(app).filter(|_| server_current(app))
+}
+
+fn server_path_any(app: &AppHandle) -> Option<PathBuf> {
     find_exe(&speech_dir(app).ok()?)
+}
+
+fn server_current(app: &AppHandle) -> bool {
+    speech_dir(app)
+        .ok()
+        .and_then(|d| std::fs::read_to_string(d.join(BUILD_FILE)).ok())
+        .is_some_and(|t| t.trim() == SPEECH_TAG)
+}
+
+/// The engine takes a custom vocabulary (`keywords[]`): both Haas models.
+fn takes_keywords(engine: &str) -> bool {
+    engine == "haas" || engine == "haas15"
 }
 
 /// The installed build has a GPU backend (every build but Linux's CPU one).
@@ -380,10 +420,21 @@ pub fn prewarm(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let settings = app.state::<crate::AppState>().settings.lock().unwrap().clone();
-        if !is_speech_engine(&settings.stt.engine)
-            || server_path(&app).is_none()
-            || model_path(&app, &settings.stt.engine).is_none()
-        {
+        if !is_speech_engine(&settings.stt.engine) {
+            return;
+        }
+        // an install from before v0.22: swap in the pinned build, whose
+        // success path prewarms again
+        if server_path(&app).is_none() {
+            if server_path_any(&app).is_some() && !SERVER_DOWNLOADING.load(Ordering::SeqCst) {
+                eprintln!("speech.cpp: installed build is not {SPEECH_TAG}; updating");
+                if let Err(e) = download_server(app.clone()).await {
+                    eprintln!("speech.cpp: update failed: {e}");
+                }
+            }
+            return;
+        }
+        if model_path(&app, &settings.stt.engine).is_none() {
             return;
         }
         if let Ok(wav) = crate::audio::wav_bytes(&[0i16; 16000]) {
@@ -414,7 +465,7 @@ pub async fn transcribe(
     prompt: Option<&str>,
 ) -> Result<crate::stt::Transcript, String> {
     let port = ensure_server_for(app.clone(), settings.clone()).await?;
-    let keywords = if settings.stt.engine == "haas" {
+    let keywords = if takes_keywords(&settings.stt.engine) {
         prompt
             .map(|p| {
                 let dict = crate::dictionary::load(app);
@@ -593,6 +644,8 @@ async fn download_server_inner(app: &AppHandle) -> Result<(), String> {
         }
         std::fs::write(exe.with_file_name(BUILD_MARKER), platform)
             .map_err(|e| format!("ERR_FILE_IO|write marker: {e}"))?;
+        std::fs::write(staging.join(BUILD_FILE), SPEECH_TAG)
+            .map_err(|e| format!("ERR_FILE_IO|write build tag: {e}"))?;
         Ok::<(u64, u64), String>((downloaded, total))
     }
     .await;
@@ -672,7 +725,7 @@ fn downloading_model(id: &str) -> bool {
     MODEL_DOWNLOADS.lock().unwrap().iter().any(|m| m == id)
 }
 
-/// One-click setup for engine = haas / reazon: server, then the engine's
+/// One-click setup for engine = haas / haas15 / reazon: server, then the engine's
 /// model, then prewarm. Steps already done are skipped.
 pub async fn quick_setup(app: AppHandle) -> Result<(), String> {
     if server_path(&app).is_none() {
@@ -705,6 +758,9 @@ mod tests {
     #[test]
     fn engines_are_known() {
         assert!(is_speech_engine("haas"));
+        assert!(is_speech_engine("haas15"));
+        assert!(takes_keywords("haas15"));
+        assert!(!takes_keywords("reazon"));
         assert!(is_speech_engine("reazon"));
         assert!(!is_speech_engine("parakeet"));
         assert!(!is_speech_engine("qwen"));

@@ -1,6 +1,6 @@
 // Shared types mirroring SPEC.md (backend contract). Field names must match exactly.
 
-export type SttEngine = "local" | "cloud" | "qwen" | "parakeet" | "cohere" | "cohere-nano" | "haas" | "reazon";
+export type SttEngine = "local" | "cloud" | "qwen" | "parakeet" | "cohere" | "cohere-nano" | "haas" | "haas15" | "reazon";
 export type PasteMode = "paste" | "clipboard";
 export type ProviderKind = "anthropic" | "openai";
 /** v0.3: "hold" = record while the hotkey is held (default), "toggle" = press to start/stop. */
@@ -39,7 +39,7 @@ export interface CrispSttSettings {
   accel: string; // "auto" | "gpu" | "cpu"
 }
 
-/** Local speech.cpp server (v0.18), shared by the "haas" and "reazon" engines. */
+/** Local speech.cpp server (v0.18), shared by the "haas", "haas15" and "reazon" engines. */
 export type SpeechSttSettings = CrispSttSettings;
 
 export interface SttSettings {
@@ -154,7 +154,7 @@ export interface SetupStatus {
   last_save_error: string; // "" = last save succeeded (v0.9.5)
   qwen: QwenStatus;
   crisp: CrispStatus;
-  /** speech.cpp (v0.18): same shape; `models[].id` is "haas" | "reazon". */
+  /** speech.cpp (v0.18): same shape; `models[].id` is "haas" | "haas15" | "reazon". */
   speech: CrispStatus;
 }
 

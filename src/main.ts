@@ -782,6 +782,9 @@ const ENGINE_CHOICES: EngineChoice[] = [
   // speech.cpp (v0.18), estimated: upstream measures Haas 4.4% vs Parakeet
   // 5.0% CER on FLEURS ja, ReazonSpeech 12.0% vs Parakeet 7.9% on Common
   // Voice ja, and on a GPU 1.7x / 2x Parakeet's latency.
+  // Haas-ja v1.5 (v0.22), estimated from upstream: FLEURS ja CER 5.2% vs
+  // v1.0's 6.1%, same speed (speech.cpp v0.20.0's table).
+  { engine: "haas15", name: "Haas-ja v1.5 (speech.cpp)", fit: "stt.fitHaas15", err: 1.5, cpu: 0.5, mb: 684, est: true, jaOnly: true },
   { engine: "haas", name: "Haas-ja v1.0 (speech.cpp)", fit: "stt.fitHaas", err: 1.8, cpu: 0.5, mb: 657, est: true, jaOnly: true },
   { engine: "reazon", name: "ReazonSpeech v2 (speech.cpp)", fit: "stt.fitReazon", err: 4.5, cpu: 0.6, mb: 662, est: true, jaOnly: true },
   // Cohere Transcribe 2 (v0.19): measured with Parakeet on a second 8-sentence
@@ -883,7 +886,7 @@ function recoChoices(): { tag: string; c: EngineChoice }[] {
           c: s.crisp.available
             ? find((c) => c.engine === "parakeet")
             : s.speech.available
-              ? find((c) => c.engine === "haas")
+              ? find((c) => c.engine === "haas15")
               : undefined,
         }
       : { tag: "stt.recoMulti", c: s.crisp.available ? find((c) => c.engine === "cohere") : find((c) => c.qwenModel === "1.7b") },
@@ -1510,18 +1513,19 @@ function wireCrispPanel(): void {
 }
 
 // ---------------------------------------------------------------------------
-// stt section: local speech.cpp panel — Haas-ja / ReazonSpeech v2 (v0.18)
+// stt section: local speech.cpp panel — Haas-ja v1.0 / v1.5 / ReazonSpeech v2 (v0.18, v0.22)
 // ---------------------------------------------------------------------------
 
 /** Download size of the pinned speech.cpp Vulkan build (`speechcpp::SPEECH_TAG`). */
-const SPEECH_SERVER_MB = 31;
+const SPEECH_SERVER_MB = 32;
 
-function isSpeechEngine(engine: string): engine is "haas" | "reazon" {
-  return engine === "haas" || engine === "reazon";
+function isSpeechEngine(engine: string): engine is "haas" | "haas15" | "reazon" {
+  return engine === "haas" || engine === "haas15" || engine === "reazon";
 }
 
 function speechModelLabel(id: string): string {
-  return id === "reazon" ? "ReazonSpeech v2" : "Haas-ja v1.0";
+  if (id === "reazon") return "ReazonSpeech v2";
+  return id === "haas15" ? "Haas-ja v1.5" : "Haas-ja v1.0";
 }
 
 function renderSpeechPanel(): void {
@@ -1542,7 +1546,9 @@ function renderSpeechPanel(): void {
     const resolved = s.speech.effective_accel === "gpu" ? "GPU (Vulkan)" : "CPU";
     $("speech-accel-hint").textContent = `${t("stt.accelDetected", found)} → ${resolved}`;
   }
-  $("speech-model-hint").textContent = t(engine === "reazon" ? "stt.reazonHint" : "stt.haasHint");
+  $("speech-model-hint").textContent = t(
+    engine === "reazon" ? "stt.reazonHint" : engine === "haas15" ? "stt.haas15Hint" : "stt.haasHint",
+  );
 
   const host = $("speech-model-list");
   host.textContent = "";
