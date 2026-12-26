@@ -2023,6 +2023,29 @@ dialog.modal[open] {
   color: var(--text-dim);
 }
 
+.reco-device {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.device-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-dim);
+  vertical-align: 1px;
+}
+
+.device-gpu,
+.device-npu {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .reco-state {
   margin-top: 4px;
   font-size: 12px;

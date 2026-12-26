@@ -145,6 +145,8 @@ export interface SetupStatus {
   accel_options: string[];
   /** What the saved settings resolve to: "cuda" | "vulkan" | "npu" | "cpu". */
   effective_accel: string;
+  /** What "auto" picks on this hardware (v0.23). */
+  auto_accel: string;
   /** NPU mode: the compiled encoder for the active model is on disk. */
   npu_cache_ready: boolean;
   /** Model the one-click setup installs for this machine (v0.9.1). */

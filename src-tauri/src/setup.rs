@@ -118,6 +118,8 @@ pub struct SetupStatus {
     pub accel_options: Vec<String>,
     /// What the current settings resolve to: "cuda" | "vulkan" | "npu" | "cpu".
     pub effective_accel: String,
+    /// What "auto" picks on this hardware (v0.23).
+    pub auto_accel: String,
     /// NPU mode only: the compiled encoder (.rai) for the active model is on
     /// disk. Always true outside NPU mode.
     pub npu_cache_ready: bool,
@@ -163,12 +165,29 @@ pub fn gpu_available() -> bool {
 
 /// The concrete build the current settings ask for (see `hw::resolve_accel`).
 pub fn effective_accel(settings: &Settings) -> &'static str {
-    crate::hw::resolve_accel(
-        &settings.stt.local.accel,
-        settings.stt.local.gpu,
-        crate::hw::get(),
-    )
+    let local = &settings.stt.local;
+    let accel = crate::hw::resolve_accel(&local.accel, local.gpu, crate::hw::get());
+    if needs_encoder_cache(accel) && accel_is_auto(settings) {
+        // The NPU needs our server build and a published encoder: "auto" does
+        // not pick it for a custom server or a model without one.
+        let model = local.model_path.trim();
+        let custom_model = !model.is_empty() && managed_model_name(Path::new(model)).is_none();
+        if custom_model || !local.server_path.trim().is_empty() {
+            return "cpu";
+        }
+    }
+    accel
 }
+
+/// The device was not picked by the user.
+fn accel_is_auto(settings: &Settings) -> bool {
+    let accel = settings.stt.local.accel.as_str();
+    accel == "auto" || !crate::hw::supported_accels().contains(&accel)
+}
+
+/// "auto" picked the Intel NPU but the server did not start on it: run on the
+/// CPU for the rest of the session (v0.23).
+static AUTO_NPU_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Which build sits next to the server executable, from its backend
 /// libraries: the Lemonade NPU build ships the VitisAI runtime (flexmlrt),
@@ -523,6 +542,14 @@ pub fn resolve_server_path(app: &AppHandle, settings: &Settings) -> Option<PathB
     find_server_exe(&dir)
 }
 
+/// `ggml-*.bin`, but not the VAD model or an OpenVINO encoder's weights.
+pub(crate) fn is_whisper_model_file(name: &str) -> bool {
+    name.starts_with("ggml-")
+        && name.ends_with(".bin")
+        && name != VAD_MODEL_FILE
+        && !name.contains("-encoder-")
+}
+
 pub fn resolve_model_path(app: &AppHandle, settings: &Settings) -> Option<PathBuf> {
     let overridden = settings.stt.local.model_path.trim();
     if !overridden.is_empty() {
@@ -541,7 +568,7 @@ pub fn resolve_model_path(app: &AppHandle, settings: &Settings) -> Option<PathBu
     for entry in entries.flatten() {
         let path = entry.path();
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if name.starts_with("ggml-") && name.ends_with(".bin") {
+            if is_whisper_model_file(name) {
                 return Some(path);
             }
         }
@@ -579,6 +606,7 @@ pub fn get_setup_status(app: &AppHandle, settings: &Settings) -> Result<SetupSta
             .map(|s| s.to_string())
             .collect(),
         effective_accel: effective_accel(settings).to_string(),
+        auto_accel: crate::hw::resolve_accel("auto", true, crate::hw::get()).to_string(),
         npu_cache_ready: npu_cache_ready(app, settings),
         recommended_model: recommended_model(effective_accel(settings)).to_string(),
         server_running: server_running(app),
@@ -637,7 +665,15 @@ fn ensure_server_blocking(app: &AppHandle, settings: &Settings) -> Result<u16, S
     // Intel NPU: the OpenVINO build takes `--ov-e-device NPU` and needs the
     // encoder IR next to the model. Any other accelerator runs that build as
     // a plain CPU server (no flag).
-    let ov_device = (backend == "openvino" && accel == "openvino").then_some("NPU");
+    let mut ov_device = (backend == "openvino" && accel == "openvino").then_some("NPU");
+    let auto = accel_is_auto(settings);
+    if auto
+        && (AUTO_NPU_FAILED.load(Ordering::SeqCst)
+            || !openvino_encoder_path(&model_path).is_some_and(|p| p.exists()))
+    {
+        // that build also runs as a plain CPU server
+        ov_device = None;
+    }
     if ov_device.is_some() && !openvino_encoder_path(&model_path).is_some_and(|p| p.exists()) {
         return Err("ERR_NPU_CACHE_MISSING".to_string());
     }
@@ -653,17 +689,20 @@ fn ensure_server_blocking(app: &AppHandle, settings: &Settings) -> Result<u16, S
         .filter(|p| p.exists());
     // The build is part of the signature so a server started from the old
     // build right before a download swap is restarted on the next call.
-    let signature = format!(
-        "{}|{}|{}|{}|backend={}|no_gpu={}|ov={}|vad={}",
-        server_path.display(),
-        model_path.display(),
-        port,
-        threads,
-        backend,
-        no_gpu,
-        ov_device.unwrap_or(""),
-        vad_model.is_some()
-    );
+    let signature_for = |ov_device: Option<&str>| {
+        format!(
+            "{}|{}|{}|{}|backend={}|no_gpu={}|ov={}|vad={}",
+            server_path.display(),
+            model_path.display(),
+            port,
+            threads,
+            backend,
+            no_gpu,
+            ov_device.unwrap_or(""),
+            vad_model.is_some()
+        )
+    };
+    let mut signature = signature_for(ov_device);
 
     let state = app.state::<crate::AppState>();
 
@@ -720,6 +759,24 @@ fn ensure_server_blocking(app: &AppHandle, settings: &Settings) -> Result<u16, S
         vad_model.as_deref(),
         signature.clone(),
     );
+    if let (Err(e), true, true) = (&result, auto, ov_device.is_some()) {
+        if !e.starts_with("ERR_PORT_IN_USE") {
+            eprintln!("whisper-server did not start on the Intel NPU ({e}); using the CPU");
+            AUTO_NPU_FAILED.store(true, Ordering::SeqCst);
+            ov_device = None;
+            signature = signature_for(None);
+            result = spawn_and_health_check(
+                &server_path,
+                &model_path,
+                port,
+                threads,
+                no_gpu,
+                None,
+                vad_model.as_deref(),
+                signature.clone(),
+            );
+        }
+    }
     if matches!(&result, Err(e) if e == "ERR_SERVER_DIED") && vad_model.is_some() {
         // A build that does not know `--vad` exits at once: run without it
         // from now on rather than leaving the user with no engine.

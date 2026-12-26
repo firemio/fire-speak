@@ -1188,3 +1188,13 @@ v0.14 と同じ 8 文・同じ正規化、llama.cpp b12110 Vulkan。処理時間
 - インストール先に `BUILD`（タグ）を書く。`BUILD` が `SPEECH_TAG` と違う（v0.11.0 の既存インストールは `BUILD` 無し）ときは未インストール扱いにし、speech.cpp エンジン選択中の prewarm で自動的に入れ替える（CrispASR と同じ仕組み）。
 - 確認（2026-12-21、Linux x64 CPU ビルド、4 スレッド）: JSUT basic5000 の 4 文を `speech serve` + v1.5 Q8_0 で認識し、句読点つきで正しく書き起こせた（3〜5 秒の音声で 0.3〜0.46 秒）。`keywords[]` 付き、無音（空文字を返す）も 200。
 
+# v0.23.0 追加仕様: おすすめに処理デバイスを表示 / GPU が無ければ NPU を使う
+
+- おすすめカードに「処理: GPU (CUDA)」のように、その PC・現在の設定で実際に使う処理デバイスを出す（`stt.runsOn`、12 言語）。モデル一覧の各行にも GPU / NPU / CPU の小さな札を付ける（`choiceDevice`）。検出行には NPU の有無も出す（`foundHardware`）。
+- whisper の処理デバイス「自動」: NVIDIA → CUDA、Radeon + Vulkan → Vulkan、**AMD NPU → npu、Intel NPU → openvino**、どれも無ければ CPU。v0.10 の「自動では NPU を選ばない」を変更。GPU を NPU より優先するのは、NPU はエンコーダだけを担当するため。
+  - モデルパスが管理外のモデル、または whisper-server のパスを上書きしているときは、自動では NPU を選ばない（CPU）。
+  - Intel NPU を自動で選んだとき、エンコーダが未取得なら CPU で動かす。NPU での起動に失敗したら、そのセッション中は CPU で動かし直す（`AUTO_NPU_FAILED`）。手動で NPU を選んだ場合は従来どおりエラーを出す。AMD の NPU ビルドは CPU だけでは動かないので、この代替は無い。
+- `SetupStatus.auto_accel`: この PC で「自動」が選ぶデバイス。cpu 以外なら、精度重視のおすすめ（`recoChoices`）とおすすめの行（`recommendedChoice`）を whisper large-v3-turbo にする。
+- 既存の環境で whisper・自動・GPU なし・NPU ありなら、更新後の起動時に NPU 用のサーバーとエンコーダ（Intel 約 1.2 GB、AMD 約 0.7 GB）を自動で取得する。
+- whisper のモデル自動選択（`resolve_model_path`）で、VAD モデルと OpenVINO エンコーダの `.bin` を音声モデルと取り違えないようにした。
+- NPU の実機（AMD / Intel）での動作と速さは未確認。

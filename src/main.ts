@@ -517,8 +517,8 @@ function renderOnboard(): void {
   hero.hidden = show;
   if (!show || !s || !steps) return;
 
-  const found = s.hw.gpus.length ? s.hw.gpus.join(" / ") : t("stt.noGpu");
-  $("onboard-detected").textContent = t("onboard.detected", found, ACCEL_SHORT[s.effective_accel] ?? "CPU");
+  const found = foundHardware(s.hw);
+  $("onboard-detected").textContent = t("onboard.detected", found, accelDevice(s.effective_accel));
 
   const list = $("onboard-steps");
   list.textContent = "";
@@ -650,13 +650,13 @@ function renderHomeStatus(): void {
         ? statusRow("ok", t("sys.model"), modelNameFromPath(s.model_path), "stt")
         : statusRow("missing", t("sys.model"), t("sys.notInstalled"), "stt"),
     );
-    const found = s.hw.gpus.length ? s.hw.gpus.join(" / ") : t("stt.noGpu");
+    const found = foundHardware(s.hw);
     const mismatch = s.server_installed && !buildSatisfies(backend, s.effective_accel);
     card.appendChild(
       statusRow(
         mismatch ? "warn" : "ok",
         t("sys.device"),
-        `${found} → ${ACCEL_SHORT[s.effective_accel] ?? "CPU"}`,
+        `${found} → ${accelDevice(s.effective_accel)}`,
         "stt",
       ),
     );
@@ -798,14 +798,69 @@ const ENGINE_CHOICES: EngineChoice[] = [
 type EngineSort = "accuracy" | "speed" | "size";
 let engineSort: EngineSort = "accuracy";
 
+/** Detected GPUs and NPUs, for the "detected" lines. */
+function foundHardware(hw: SetupStatus["hw"]): string {
+  const found = hw.gpus.length ? [...hw.gpus] : [t("stt.noGpu")];
+  if (hw.npu) found.push(t("stt.npuFound"));
+  if (hw.intel_npu) found.push(t("stt.intelNpuFound"));
+  return found.join(" / ");
+}
+
+/** "GPU (CUDA)", "NPU (Intel)", "CPU" … for a resolved whisper accelerator. */
+function accelDevice(accel: string): string {
+  const names: Record<string, string> = {
+    cuda: "GPU (CUDA)",
+    vulkan: "GPU (Vulkan)",
+    npu: "NPU (AMD)",
+    openvino: "NPU (Intel)",
+  };
+  return names[accel] ?? "CPU";
+}
+
+/** v0.23: the device a row runs on here, with the current device settings. */
+function choiceDevice(c: EngineChoice): string {
+  const s = setupStatus;
+  if (!s || !settings) return "";
+  if (c.engine === "local") return accelDevice(s.effective_accel);
+  let gpu: boolean;
+  if (isCrispEngine(c.engine)) gpu = s.crisp.effective_accel === "gpu";
+  else if (isSpeechEngine(c.engine)) gpu = s.speech.effective_accel === "gpu";
+  else {
+    // effective_accel is for the selected Qwen model; mirror
+    // qwen::effective_accel for the other rows
+    const id = choiceModel(c) ?? "";
+    const accel = settings.stt.qwen.accel || "auto";
+    if (id === settings.stt.qwen.model) gpu = s.qwen.effective_accel === "gpu";
+    else if (accel !== "auto") gpu = accel === "gpu";
+    else gpu = (s.hw.nvidia || s.hw.amd_gpu) && (!isNemotron(id) || (id === "nemotron" && s.hw.vram_mb >= 23 * 1024));
+  }
+  return gpu ? "GPU (Vulkan)" : "CPU";
+}
+
+/** Small "GPU" / "NPU" / "CPU" tag of a row or card. */
+function deviceTag(c: EngineChoice): HTMLElement | null {
+  const device = choiceDevice(c);
+  if (!device || !choiceAvailable(c)) return null;
+  const kind = device.slice(0, 3);
+  const tag = el("span", `device-tag device-${kind.toLowerCase()}`, kind);
+  tag.title = t("stt.runsOn", device);
+  return tag;
+}
+
+/** Whisper runs on a GPU or an NPU on this PC when the device is "auto". */
+function whisperAccelerated(s: SetupStatus): boolean {
+  return s.auto_accel !== "cpu";
+}
+
 /**
- * The row recommended for this PC: whisper with an NVIDIA / Radeon GPU; on
- * a CPU-only PC, Parakeet for Japanese (or auto) and Qwen 0.6B otherwise.
+ * The row recommended for this PC: whisper with an NVIDIA / Radeon GPU or,
+ * failing that, an NPU (v0.23); on a CPU-only PC, Parakeet for Japanese (or
+ * auto) and Qwen 0.6B otherwise.
  */
 function recommendedChoice(): EngineChoice | null {
   const hw = setupStatus?.hw;
   if (!hw || !settings) return null;
-  if (hw.nvidia || hw.amd_gpu) return ENGINE_CHOICES[0];
+  if (setupStatus && whisperAccelerated(setupStatus)) return ENGINE_CHOICES[0];
   const ja = settings.language === "ja" || settings.language === "auto" || settings.language === "";
   // no CrispASR build for Windows arm64
   const parakeet = ja && !!setupStatus?.crisp.available;
@@ -871,11 +926,11 @@ function choiceAvailable(c: EngineChoice): boolean {
 function recoChoices(): { tag: string; c: EngineChoice }[] {
   const s = setupStatus;
   if (!s || !settings) return [];
-  const gpu = s.hw.nvidia || s.hw.amd_gpu;
+  const accelerated = whisperAccelerated(s);
   const find = (pred: (c: EngineChoice) => boolean) => ENGINE_CHOICES.find(pred);
   const ja = settings.language === "ja" || settings.language === "auto" || settings.language === "";
   const out: { tag: string; c: EngineChoice | undefined }[] = [
-    { tag: "stt.recoAccuracy", c: gpu ? find((c) => c.engine === "local") : find((c) => c.qwenModel === "1.7b") },
+    { tag: "stt.recoAccuracy", c: accelerated ? find((c) => c.engine === "local") : find((c) => c.qwenModel === "1.7b") },
     {
       tag: "stt.recoSpeed",
       c: s.crisp.available ? find((c) => c.engine === "cohere-nano") : find((c) => c.qwenModel === "0.6b"),
@@ -900,7 +955,7 @@ function renderRecoCards(): void {
   const recos = recoChoices();
   $("reco-heading").hidden = recos.length === 0;
   const hw = setupStatus?.hw;
-  $("reco-detected").textContent = hw ? t("stt.recoDetected", hw.gpus.length ? hw.gpus.join(" / ") : t("stt.noGpu")) : "";
+  $("reco-detected").textContent = hw ? t("stt.recoDetected", foundHardware(hw)) : "";
   for (const { tag, c } of recos) {
     const card = el("button", "reco-card") as HTMLButtonElement;
     card.type = "button";
@@ -909,6 +964,7 @@ function renderRecoCards(): void {
     card.appendChild(el("span", "reco-tag", t(tag)));
     card.appendChild(el("span", "reco-name", c.name));
     card.appendChild(el("span", "reco-why", t(c.fit)));
+    card.appendChild(el("span", "reco-device", t("stt.runsOn", choiceDevice(c))));
     const pending = choicePending(c);
     const sizeMb = pending.reduce((n, st) => n + st.sizeMb, 0);
     card.appendChild(
@@ -1097,6 +1153,8 @@ function renderEngineCompare(): void {
     r.appendChild(el("span", "engine-radio"));
     const name = el("span", "engine-name");
     const title = el("b", "", c ? c.name : t("stt.engineCloud"));
+    const tag = c ? deviceTag(c) : null;
+    if (tag) title.appendChild(tag);
     if (c && c === reco) title.appendChild(el("span", "engine-reco", t("stt.recommended")));
     name.appendChild(title);
     name.appendChild(el("span", "engine-fit", t(c ? c.fit : "stt.fitCloud")));
@@ -1121,8 +1179,8 @@ function renderEngineCompare(): void {
   let note = t("stt.engineNote");
   const hw = setupStatus?.hw;
   if (hw && reco) {
-    const found = hw.gpus.length ? hw.gpus.join(" / ") : t("stt.noGpu");
-    note = `${t("stt.recoThisPc", found, reco.name)} ${note}`;
+    const found = foundHardware(hw);
+    note = `${t("stt.recoThisPc", found, `${reco.name} (${choiceDevice(reco)})`)} ${note}`;
   }
   $("engine-note").textContent = note;
 }
@@ -1245,7 +1303,7 @@ function renderQwenPanel(): void {
   installBtn.disabled = !q || activeDownloads.has(downloadKey("qwen-server", "llama-server"));
   if (setupStatus) {
     const s = setupStatus;
-    const found = s.hw.gpus.length ? s.hw.gpus.join(" / ") : t("stt.noGpu");
+    const found = foundHardware(s.hw);
     const resolved = s.qwen.effective_accel === "gpu" ? "GPU (Vulkan)" : "CPU";
     const npuNote = s.hw.npu || s.hw.intel_npu ? ` ${t("stt.qwenNoNpu")}` : "";
     // say why a GPU PC still runs Nemotron on the CPU
@@ -1410,7 +1468,7 @@ function renderCrispPanel(): void {
   installBtn.disabled = !c || activeDownloads.has(downloadKey("crisp-server", "crispasr"));
   if (setupStatus) {
     const s = setupStatus;
-    const found = s.hw.gpus.length ? s.hw.gpus.join(" / ") : t("stt.noGpu");
+    const found = foundHardware(s.hw);
     const resolved = s.crisp.effective_accel === "gpu" ? "GPU (Vulkan)" : "CPU";
     $("crisp-accel-hint").textContent = `${t("stt.accelDetected", found)} → ${resolved}`;
   }
@@ -1542,7 +1600,7 @@ function renderSpeechPanel(): void {
   installBtn.disabled = !c || !c.available || activeDownloads.has(downloadKey("speech-server", "speechcpp"));
   if (setupStatus) {
     const s = setupStatus;
-    const found = s.hw.gpus.length ? s.hw.gpus.join(" / ") : t("stt.noGpu");
+    const found = foundHardware(s.hw);
     const resolved = s.speech.effective_accel === "gpu" ? "GPU (Vulkan)" : "CPU";
     $("speech-accel-hint").textContent = `${t("stt.accelDetected", found)} → ${resolved}`;
   }
@@ -3136,11 +3194,8 @@ function renderAccel(s: SetupStatus): void {
   );
   select.value = options.includes(current) ? current : "auto";
 
-  const found: string[] = s.hw.gpus.length ? [...s.hw.gpus] : [t("stt.noGpu")];
-  if (s.hw.npu) found.push(t("stt.npuFound"));
-  if (s.hw.intel_npu) found.push(t("stt.intelNpuFound"));
-  const resolved = ACCEL_SHORT[s.effective_accel] ?? "CPU";
-  $("accel-hint").textContent = `${t("stt.accelDetected", found.join(" / "))} → ${resolved}`;
+  const resolved = accelDevice(s.effective_accel);
+  $("accel-hint").textContent = `${t("stt.accelDetected", foundHardware(s.hw))} → ${resolved}`;
 }
 
 /** whisper-server card at the top of the local STT panel (was the Setup section). */

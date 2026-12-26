@@ -168,8 +168,9 @@ pub fn supported_accels() -> &'static [&'static str] {
 ///
 /// "auto": CPU when the legacy `gpu` switch is off; otherwise CUDA on an
 /// NVIDIA driver, Vulkan on an AMD Radeon with the Vulkan loader, else CPU.
-/// The NPU is never chosen automatically — on Strix Halo the Radeon iGPU runs
-/// the whole model and is faster than the NPU, which only takes the encoder.
+/// Without such a GPU an NPU is used when there is one (v0.23). A GPU comes
+/// first: on Strix Halo the Radeon iGPU runs the whole model and is faster
+/// than the NPU, which only takes the encoder.
 pub fn resolve_accel(configured: &str, gpu_switch: bool, hw: &Hardware) -> &'static str {
     let supported = supported_accels();
     match configured {
@@ -178,7 +179,6 @@ pub fn resolve_accel(configured: &str, gpu_switch: bool, hw: &Hardware) -> &'sta
                 "cuda" => "cuda",
                 "vulkan" => "vulkan",
                 "npu" => "npu",
-                // Intel NPU via OpenVINO: explicit choice only, like the AMD NPU
                 "openvino" => "openvino",
                 _ => "cpu",
             }
@@ -190,6 +190,10 @@ pub fn resolve_accel(configured: &str, gpu_switch: bool, hw: &Hardware) -> &'sta
                 "cuda"
             } else if hw.amd_gpu && hw.vulkan && supported.contains(&"vulkan") {
                 "vulkan"
+            } else if hw.npu && supported.contains(&"npu") {
+                "npu"
+            } else if hw.intel_npu && supported.contains(&"openvino") {
+                "openvino"
             } else {
                 "cpu"
             }
@@ -241,13 +245,19 @@ mod tests {
     #[test]
     fn auto_resolution() {
         assert_eq!(resolve_accel("auto", true, &hw(true, false, true, false)), "cuda");
-        // Strix Halo: Radeon iGPU + NPU -> Vulkan, never the NPU implicitly
+        // Strix Halo: Radeon iGPU + NPU -> Vulkan, the GPU comes before the NPU
         assert_eq!(resolve_accel("auto", true, &hw(false, true, true, true)), "vulkan");
-        assert_eq!(resolve_accel("auto", true, &hw(false, true, false, true)), "cpu");
+        assert_eq!(resolve_accel("auto", true, &hw(false, true, false, true)), "npu");
         assert_eq!(resolve_accel("auto", false, &hw(true, true, true, true)), "cpu");
         assert_eq!(resolve_accel("auto", true, &hw(false, false, true, false)), "cpu");
         assert_eq!(resolve_accel("npu", true, &hw(false, true, true, true)), "npu");
-        // Intel NPU is never picked by auto either
+        // no GPU: the NPU
+        assert_eq!(resolve_accel("auto", true, &hw(false, false, true, true)), "npu");
+        assert_eq!(resolve_accel("auto", false, &hw(false, false, true, true)), "cpu");
+        let intel = |nvidia| Hardware { intel_npu: true, ..hw(nvidia, false, true, false) };
+        assert_eq!(resolve_accel("auto", true, &intel(false)), "openvino");
+        assert_eq!(resolve_accel("auto", true, &intel(true)), "cuda");
+        assert_eq!(resolve_accel("cpu", true, &intel(false)), "cpu");
         assert_eq!(resolve_accel("openvino", true, &hw(false, false, false, false)), "openvino");
         assert_eq!(resolve_accel("auto", true, &hw(false, false, false, false)), "cpu");
         assert_eq!(resolve_accel("bogus", true, &hw(false, true, true, false)), "vulkan");
