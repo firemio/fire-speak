@@ -13,7 +13,7 @@ Genspark Speakly 相当の常駐型AI音声入力アプリ。Windows 11 / Tauri 
 
 ## ウィンドウ構成 (tauri.conf.json で定義済み・変更禁止)
 
-- `main`: 設定UI。980x720。閉じるボタン → **終了せず hide**(Rust側で `on_window_event` CloseRequested を prevent し hide)。トレイから再表示。
+- `main`: 設定UI。1280x820（v0.24。作業領域に収まらない画面では縮める）。閉じるボタン → **終了せず hide**(Rust側で `on_window_event` CloseRequested を prevent し hide)。トレイから再表示。
 - `overlay`: 録音HUD。380x110、透過・枠なし・最前面・タスクバー非表示・**focus:false**(アクティブアプリのフォーカスを奪わない)。表示時に画面下部中央へ配置(Rust側で position 計算)。通常は非表示。
 
 ## 設定スキーマ (settings.json — Rust `Settings` 構造体 / TSでも同名フィールド)
@@ -1198,3 +1198,9 @@ v0.14 と同じ 8 文・同じ正規化、llama.cpp b12110 Vulkan。処理時間
 - 既存の環境で whisper・自動・GPU なし・NPU ありなら、更新後の起動時に NPU 用のサーバーとエンコーダ（Intel 約 1.2 GB、AMD 約 0.7 GB）を自動で取得する。
 - whisper のモデル自動選択（`resolve_model_path`）で、VAD モデルと OpenVINO エンコーダの `.bin` を音声モデルと取り違えないようにした。
 - NPU の実機（AMD / Intel）での動作と速さは未確認。
+
+# v0.24.0 追加仕様: ウィンドウの既定サイズ拡大 / モデルの公開日
+
+- `main` の既定サイズを 980x720 → 1280x820 に変更（`preventOverflow` で作業領域に収める）。幅 1200px 以上では、モデル一覧のモデル名と札を 1 行で表示する。最小サイズは従来どおり 760x560。
+- モデル一覧に「公開日」列と「新しい順」を追加（`EngineChoice.released`、12 言語）。日付は**開発元が元のモデルを公開した日**で、GGUF 変換版の公開日ではない。日まで確認できないものは `YYYY-MM`（Parakeet ja: Hugging Face の履歴が 2024-05-13〜16）。幅 1080px 以下では列を隠す。幅 880px 以下では名前と状態だけにする（以前は最小サイズ付近で「使う」ボタンが横にはみ出していた）。
+- モデルを追加するときは `released` も必ず入れる。

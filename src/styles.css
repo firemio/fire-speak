@@ -838,7 +838,7 @@ select {
 
 .engine-row {
   display: grid;
-  grid-template-columns: 18px minmax(200px, 1.7fr) 1fr 1fr 64px 128px;
+  grid-template-columns: 18px minmax(200px, 1.7fr) 1fr 1fr 74px 64px 128px;
   align-items: center;
   gap: 10px;
   width: 100%;
@@ -926,6 +926,11 @@ select {
   vertical-align: 1px;
 }
 
+.engine-head [data-col="date"],
+.engine-head [data-col="size"] {
+  text-align: right;
+}
+
 .engine-bar {
   display: flex;
   align-items: center;
@@ -956,6 +961,7 @@ select {
   text-align: right;
 }
 
+.engine-date,
 .engine-size {
   font-size: 11px;
   color: var(--text-dim);
@@ -964,9 +970,33 @@ select {
 }
 
 .engine-na {
-  grid-column: 3 / 6;
+  grid-column: 3 / 7;
   font-size: 11px;
   color: var(--text-dim);
+}
+
+/* v0.24: at the default window size a model name and its tags stay on one line */
+@media (min-width: 1200px) {
+  .engine-row {
+    grid-template-columns: 18px minmax(352px, 1.7fr) 1fr 1fr 74px 64px 128px;
+  }
+  .engine-name b {
+    white-space: nowrap;
+  }
+}
+
+/* no room for the date column in a small window */
+@media (max-width: 1080px) {
+  .engine-row {
+    grid-template-columns: 18px minmax(200px, 1.7fr) 1fr 1fr 64px 128px;
+  }
+  .engine-date,
+  .engine-head [data-col="date"] {
+    display: none;
+  }
+  .engine-na {
+    grid-column: 3 / 6;
+  }
 }
 
 .engine-note {
@@ -2330,9 +2360,9 @@ dialog.modal[open] {
   text-align: right;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 880px) {
   .engine-row {
-    grid-template-columns: 18px 1fr 1fr;
+    grid-template-columns: 18px 1fr 128px;
   }
   .engine-row .engine-bar,
   .engine-row .engine-size,
@@ -2340,6 +2370,9 @@ dialog.modal[open] {
   .engine-head [data-col] {
     display: none;
   }
+}
+
+@media (max-width: 720px) {
   .cmp-row {
     grid-template-columns: 1fr auto;
   }

@@ -768,6 +768,8 @@ interface EngineChoice {
   err: number; // %
   cpu: number; // s per sentence
   mb: number; // download size (model + runtime)
+  /** v0.24: day the model itself was first published by its maker (not the GGUF conversion); "YYYY-MM" if the day is unknown. */
+  released: string;
   /** v0.18: not on the app's benchmark yet; err/cpu estimated from upstream's figures (shown with ≈). */
   est?: boolean;
   /** v0.20: Japanese-only models, for the list filter. */
@@ -775,27 +777,27 @@ interface EngineChoice {
 }
 
 const ENGINE_CHOICES: EngineChoice[] = [
-  { engine: "local", name: "whisper.cpp · large-v3-turbo", fit: "stt.fitWhisper", err: 0.5, cpu: 5.5, mb: 1645 },
-  { engine: "qwen", qwenModel: "1.7b", name: "Qwen3-ASR 1.7B", fit: "stt.fitQwen17", err: 1.5, cpu: 1.36, mb: 2434 },
-  { engine: "parakeet", name: "Parakeet TDT-CTC 0.6B ja", fit: "stt.fitParakeet", err: 2.0, cpu: 0.32, mb: 678, jaOnly: true },
-  { engine: "qwen", qwenModel: "0.6b", name: "Qwen3-ASR 0.6B", fit: "stt.fitQwen06", err: 4.5, cpu: 0.54, mb: 1002 },
+  { engine: "local", name: "whisper.cpp · large-v3-turbo", fit: "stt.fitWhisper", err: 0.5, cpu: 5.5, mb: 1645, released: "2024-10-01" },
+  { engine: "qwen", qwenModel: "1.7b", name: "Qwen3-ASR 1.7B", fit: "stt.fitQwen17", err: 1.5, cpu: 1.36, mb: 2434, released: "2026-01-29" },
+  { engine: "parakeet", name: "Parakeet TDT-CTC 0.6B ja", fit: "stt.fitParakeet", err: 2.0, cpu: 0.32, mb: 678, released: "2024-05", jaOnly: true },
+  { engine: "qwen", qwenModel: "0.6b", name: "Qwen3-ASR 0.6B", fit: "stt.fitQwen06", err: 4.5, cpu: 0.54, mb: 1002, released: "2026-01-29" },
   // speech.cpp (v0.18), estimated: upstream measures Haas 4.4% vs Parakeet
   // 5.0% CER on FLEURS ja, ReazonSpeech 12.0% vs Parakeet 7.9% on Common
   // Voice ja, and on a GPU 1.7x / 2x Parakeet's latency.
   // Haas-ja v1.5 (v0.22), estimated from upstream: FLEURS ja CER 5.2% vs
   // v1.0's 6.1%, same speed (speech.cpp v0.20.0's table).
-  { engine: "haas15", name: "Haas-ja v1.5 (speech.cpp)", fit: "stt.fitHaas15", err: 1.5, cpu: 0.5, mb: 684, est: true, jaOnly: true },
-  { engine: "haas", name: "Haas-ja v1.0 (speech.cpp)", fit: "stt.fitHaas", err: 1.8, cpu: 0.5, mb: 657, est: true, jaOnly: true },
-  { engine: "reazon", name: "ReazonSpeech v2 (speech.cpp)", fit: "stt.fitReazon", err: 4.5, cpu: 0.6, mb: 662, est: true, jaOnly: true },
+  { engine: "haas15", name: "Haas-ja v1.5 (speech.cpp)", fit: "stt.fitHaas15", err: 1.5, cpu: 0.5, mb: 684, released: "2026-12-18", est: true, jaOnly: true },
+  { engine: "haas", name: "Haas-ja v1.0 (speech.cpp)", fit: "stt.fitHaas", err: 1.8, cpu: 0.5, mb: 657, released: "2026-10-30", est: true, jaOnly: true },
+  { engine: "reazon", name: "ReazonSpeech v2 (speech.cpp)", fit: "stt.fitReazon", err: 4.5, cpu: 0.6, mb: 662, released: "2024-02-14", est: true, jaOnly: true },
   // Cohere Transcribe 2 (v0.19): measured with Parakeet on a second 8-sentence
   // set (CER 3.0% vs 2.4%; CPU 0.15 / 0.48 s vs 0.33 s) and scaled to
   // Parakeet's row here.
-  { engine: "cohere-nano", name: "Cohere Transcribe 2 Nano 0.45B", fit: "stt.fitCohereNano", err: 2.5, cpu: 0.15, mb: 539, est: true },
-  { engine: "cohere", name: "Cohere Transcribe 2 2B", fit: "stt.fitCohere", err: 2.5, cpu: 0.47, mb: 2349, est: true },
-  { engine: "qwen", qwenModel: "nemotron", name: "Nemotron 3.5 Transcribe 30B", fit: "stt.fitNemotron", err: 0.0, cpu: 2.02, mb: 19306 },
+  { engine: "cohere-nano", name: "Cohere Transcribe 2 Nano 0.45B", fit: "stt.fitCohereNano", err: 2.5, cpu: 0.15, mb: 539, released: "2026-12-07", est: true },
+  { engine: "cohere", name: "Cohere Transcribe 2 2B", fit: "stt.fitCohere", err: 2.5, cpu: 0.47, mb: 2349, released: "2026-12-07", est: true },
+  { engine: "qwen", qwenModel: "nemotron", name: "Nemotron 3.5 Transcribe 30B", fit: "stt.fitNemotron", err: 0.0, cpu: 2.02, mb: 19306, released: "2026-10-28" },
 ];
 
-type EngineSort = "accuracy" | "speed" | "size";
+type EngineSort = "accuracy" | "speed" | "size" | "date";
 let engineSort: EngineSort = "accuracy";
 
 /** Detected GPUs and NPUs, for the "detected" lines. */
@@ -1127,6 +1129,7 @@ function renderEngineCompare(): void {
     accuracy: (c) => c.err,
     speed: (c) => c.cpu,
     size: (c) => c.mb,
+    date: (c) => -Date.parse(c.released), // newest first
   };
   const keep = (c: EngineChoice): boolean =>
     engineFilter === "all" ||
@@ -1163,6 +1166,7 @@ function renderEngineCompare(): void {
       const approx = c.est ? "≈" : "";
       r.appendChild(bar(c.err, maxErr, `${approx}${c.err.toFixed(1)}%`));
       r.appendChild(bar(c.cpu, maxCpu, approx + t("stt.seconds", c.cpu.toFixed(c.cpu < 1 ? 2 : 1))));
+      r.appendChild(el("span", "engine-date", c.released.replace(/-/g, "/")));
       r.appendChild(el("span", "engine-size", formatBytes(c.mb * 1024 * 1024)));
     } else {
       r.appendChild(el("span", "engine-na", t("stt.engineMetaCloud")));
