@@ -168,8 +168,8 @@ async fn send_cloud(
     if full {
         form = form.text("response_format", "verbose_json");
     }
-    if settings.language != "auto" && !settings.language.trim().is_empty() {
-        form = form.text("language", settings.language.clone());
+    if let Some(lang) = cloud_language(&settings.language, &cloud.model) {
+        form = form.text("language", lang);
     }
     if let Some(p) = prompt.filter(|p| !p.trim().is_empty()) {
         form = form.text("prompt", p.to_string());
@@ -185,6 +185,20 @@ async fn send_cloud(
         .map_err(|e| format!("ERR_STT_NETWORK|{e}"))?;
     let status = resp.status();
     Ok((status, resp.text().await.unwrap_or_default()))
+}
+
+/// The `language` form field. "auto" is normally left out (OpenAI / Groq
+/// detect the language), but Cohere requires the field: its Transcribe 2
+/// models take the literal `auto` (v0.24.1).
+fn cloud_language(language: &str, model: &str) -> Option<String> {
+    let lang = language.trim();
+    if !lang.is_empty() && lang != "auto" {
+        return Some(lang.to_string());
+    }
+    if model.trim().starts_with("cohere-transcribe-2") {
+        return Some("auto".to_string());
+    }
+    None
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -218,5 +232,16 @@ mod tests {
         assert_eq!(t.text, "hello");
         let v: serde_json::Value = serde_json::json!({"text": "", "segments": []});
         assert!(!parse_transcript(&v).no_speech);
+    }
+
+    #[test]
+    fn cloud_language_sends_auto_only_to_cohere_transcribe_2() {
+        assert_eq!(cloud_language("ja", "whisper-1").as_deref(), Some("ja"));
+        assert_eq!(cloud_language("auto", "whisper-1"), None);
+        assert_eq!(cloud_language("", "whisper-large-v3-turbo"), None);
+        assert_eq!(cloud_language("auto", "cohere-transcribe-2.0").as_deref(), Some("auto"));
+        assert_eq!(cloud_language("auto", "cohere-transcribe-2.0-nano").as_deref(), Some("auto"));
+        assert_eq!(cloud_language("auto", "cohere-transcribe-03-2026"), None);
+        assert_eq!(cloud_language("ja", "cohere-transcribe-2.0").as_deref(), Some("ja"));
     }
 }
