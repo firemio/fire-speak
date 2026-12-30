@@ -1204,3 +1204,10 @@ v0.14 と同じ 8 文・同じ正規化、llama.cpp b12110 Vulkan。処理時間
 - `main` の既定サイズを 980x720 → 1280x820 に変更（`preventOverflow` で作業領域に収める）。幅 1200px 以上では、モデル一覧のモデル名と札を 1 行で表示する。最小サイズは従来どおり 760x560。
 - モデル一覧に「公開日」列と「新しい順」を追加（`EngineChoice.released`、12 言語）。日付は**開発元が元のモデルを公開した日**で、GGUF 変換版の公開日ではない。日まで確認できないものは `YYYY-MM`（Parakeet ja: Hugging Face の履歴が 2024-05-13〜16）。幅 1080px 以下では列を隠す。幅 880px 以下では名前と状態だけにする（以前は最小サイズ付近で「使う」ボタンが横にはみ出していた）。
 - モデルを追加するときは `released` も必ず入れる。
+
+# v0.24.1 追加仕様: クラウドの Cohere プリセットを Transcribe 2 に
+
+- プリセット「Cohere Transcribe 2」= `https://api.cohere.com/compatibility/v1` / `cohere-transcribe-2.0`（旧 `cohere-transcribe-03-2026`）。Cohere のドキュメント（Transcribe と Compatibility API の 2 ページ）で、モデル ID `cohere-transcribe-2.0` / `cohere-transcribe-2.0-nano` と、OpenAI 互換の `/compatibility/v1/audio/transcriptions` の例が `cohere-transcribe-2.0` であることを確認した（2026-12-31）。ローカルの CrispASR 版（v0.19）と同じモデル。旧モデルは提供継続中で、保存済みの設定は書き換えない（プリセットを押し直すと切り替わる）。
+- `stt::cloud_language`: 認識言語が「自動」のとき、モデル名が `cohere-transcribe-2` で始まるなら `language=auto` を送る（Transcribe 2 の自動判定。Cohere は `language` 必須のため、従来は「自動」だと失敗していた）。それ以外は従来どおり「自動」なら送らない。
+- UI 文言の追加なし（ボタン名はモデル名）。
+- 未検証: Cohere API 実機での応答（API キーが無く未確認）。

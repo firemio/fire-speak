@@ -1921,7 +1921,7 @@ function wireSttSection(): void {
     groq: { base_url: "https://api.groq.com/openai/v1", model: "whisper-large-v3-turbo" },
     "openrouter-qwen": { base_url: "https://openrouter.ai/api/v1", model: "qwen/qwen3-asr-0.6b" },
     "openrouter-nemotron": { base_url: "https://openrouter.ai/api/v1", model: "nvidia/nemotron-3.5-transcribe" },
-    cohere: { base_url: "https://api.cohere.com/compatibility/v1", model: "cohere-transcribe-03-2026" },
+    cohere: { base_url: "https://api.cohere.com/compatibility/v1", model: "cohere-transcribe-2.0" },
   };
   document.querySelectorAll<HTMLButtonElement>("[data-stt-preset]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
