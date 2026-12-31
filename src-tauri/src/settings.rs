@@ -129,7 +129,7 @@ pub struct SttSettings {
     /// Local CrispASR server (v0.14, engines "parakeet" and "cohere").
     #[serde(default)]
     pub crisp: CrispSttSettings,
-    /// Local speech.cpp server (v0.18, engines "haas" and "reazon").
+    /// Local speech.cpp server (v0.18, engines "haas", "haas15", "chibi" and "reazon").
     #[serde(default)]
     pub speech: SpeechSttSettings,
 }

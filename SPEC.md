@@ -1211,3 +1211,14 @@ v0.14 と同じ 8 文・同じ正規化、llama.cpp b12110 Vulkan。処理時間
 - `stt::cloud_language`: 認識言語が「自動」のとき、モデル名が `cohere-transcribe-2` で始まるなら `language=auto` を送る（Transcribe 2 の自動判定。Cohere は `language` 必須のため、従来は「自動」だと失敗していた）。それ以外は従来どおり「自動」なら送らない。
 - UI 文言の追加なし（ボタン名はモデル名）。
 - 未検証: Cohere API 実機での応答（API キーが無く未確認）。
+
+# v0.25.0 追加仕様: chibi-asr-v2 (speech.cpp v0.21.0)
+
+- 新エンジン `chibi`: chibi-asr-v2（Simulacra、Zipformer2 トランスデューサ 25M、Apache-2.0、2026-12-31 公開）。日本語専用・句読点つき。上流の asr-ja-bench v2.0（発話全体）で CER strict 6.95%（Haas-ja v1.5 5.11%、Whisper large-v3 7.12%、Parakeet 0.6B ja 7.15%）、雑音ベンチ平均 7.52%。speech.cpp の表で Q8_0 の RTFx は Apple M5 の CPU で 75〜84、RTX 2080 で 102〜208。
+  - モデル: `simulacra-inc/chibi-asr-v2-GGUF` @b63e348a の `chibi-asr-25M-v2-Q8_0.gguf`（28,837,984 バイト、SHA-256 `6fa004b6…335d18c`）。コミットと SHA-256 は speech.cpp v0.21.0 の `tools/catalog/catalog.json`、Hugging Face API（`sha` と `lfs.sha256`）、実ダウンロードの 3 つで一致を確認した。
+  - 語彙（`keywords`）は送らない（`takes_keywords` は偽）。chibi の語彙は読みを取らず、Haas の `表記=読み` 形式とは別物のため。`decoding`（既定 beam 8）・`transcript_mode`・`chunk_size_ms` も送らない（上流の既定のまま）。
+  - 無音や雑音だけの音声には「あっ。」のような短い語を返すことがある（上流の注記）。アプリの音声検出ゲート（v0.10.1 / v0.15.1）で、話し声の無い録音は送らないので通常は問題にならない。
+  - 比較表は上流の数値から推定（≈）: 誤り率 2.0（Parakeet と同じ）、CPU 時間 0.1 秒、サイズ 62MB（モデル 28MB + speech.cpp）。おすすめ（`recoChoices`）は変えない。
+- speech.cpp を v0.20.0 → **v0.21.0**（2026-12-31）に更新。アーカイブ名・構成（`speech`・`libspeech.so*`・`speech.h`）・`speech serve` の引数は同じ。Haas-ja v1.0 / v1.5 と ReazonSpeech v2 の GGUF は v0.21.0 の catalog でも同じ SHA-256（再ダウンロード不要）。アセットの SHA-256 は SHA256SUMS と実ダウンロードの一致を確認した。比較表のサイズ（`SPEECH_SERVER_MB`）は 32 → 34MB。
+- 既存のインストール（`BUILD` が v0.20.0）は `server_current` が偽になり、speech.cpp エンジン選択中の prewarm かセットアップで v0.21.0 に入れ替わる。
+- 確認（2026-12-31、Linux x64 CPU ビルド、4 スレッド）: `speech serve` + chibi Q8_0 が起動し、`/v1/audio/transcriptions` が 200 と JSON を返す（2 秒の音声で約 0.09 秒）。`keywords[]` 付きの要求も 200。実際の日本語音声での精度は未確認。

@@ -11,6 +11,12 @@
 //! - engine "haas15" (v0.22): Haas-ja v1.5 (Third Intelligence, 629M), the
 //!   successor of v1.0 (FLEURS ja CER 5.2% vs. 6.1% upstream, same speed),
 //!   with the same custom vocabulary. Needs speech.cpp 0.20.0+.
+//! - engine "chibi" (v0.25): chibi-asr-v2 (Simulacra, Zipformer2 transducer,
+//!   25M, Apache-2.0), a 29 MB file. Upstream's asr-ja-bench v2.0: CER 6.95%
+//!   strict (Haas-ja v1.5 5.11%, Parakeet 0.6B ja 7.15%, Whisper large-v3
+//!   7.12%) at a small fraction of their compute. With punctuation. Its
+//!   vocabulary option is not used (no readings, a different form from Haas's).
+//!   Needs speech.cpp 0.21.0+.
 //! - engine "reazon": ReazonSpeech v2 (reazon-research, NeMo RNN-T 619M),
 //!   trained on Japanese TV, with punctuation.
 //!
@@ -46,7 +52,8 @@ pub struct SpeechModel {
 /// type for both, checked against the official NeMo text upstream). The Haas
 /// file must be from 0.9.4 or later to hold the custom vocabulary. Haas-ja
 /// v1.5 (v0.22): from speech.cpp v0.20.0's catalog, checked against the
-/// Hugging Face API (commit and LFS SHA-256) and a download.
+/// Hugging Face API (commit and LFS SHA-256) and a download. chibi-asr-v2
+/// (v0.25): from speech.cpp v0.21.0's catalog, checked the same way.
 pub const MODELS: &[SpeechModel] = &[
     SpeechModel {
         id: "haas",
@@ -63,6 +70,14 @@ pub const MODELS: &[SpeechModel] = &[
         file: "Haas-629M-ja-v1.5-Q8_0.gguf",
         sha256: "33e969d6609e7f511b2bdadbbe32630ce86ec68f179c9d8ee51639d07aea294b",
         size_mb: 652,
+    },
+    SpeechModel {
+        id: "chibi",
+        repo: "simulacra-inc/chibi-asr-v2-GGUF",
+        rev: "b63e348abc401d058a39f805735603cd6d707ade",
+        file: "chibi-asr-25M-v2-Q8_0.gguf",
+        sha256: "6fa004b60a84901d8131e50e2159e1c1a0aa335e0bada7bc09d41fb02335d18c",
+        size_mb: 28,
     },
     SpeechModel {
         id: "reazon",
@@ -89,8 +104,13 @@ pub fn is_speech_engine(engine: &str) -> bool {
 /// and ReazonSpeech v2 files are unchanged (same SHA-256 in its catalog), as
 /// are `speech serve`'s flags and the archives' layout. Installs of 0.11.0
 /// have no BUILD file, count as not installed and are replaced.
-const SPEECH_TAG: &str = "v0.20.0";
-const SPEECH_VERSION: &str = "0.20.0";
+///
+/// v0.25: 0.21.0 is the first release that reads chibi-asr-v2. The other
+/// three files are unchanged in its catalog, as are `speech serve`'s flags
+/// and the archives' layout. 0.20.0 installs have another BUILD tag and are
+/// replaced the same way.
+const SPEECH_TAG: &str = "v0.21.0";
+const SPEECH_VERSION: &str = "0.21.0";
 
 /// (platform, SHA-256 from the release's SHA256SUMS)
 fn speech_asset() -> Option<(&'static str, &'static str)> {
@@ -98,7 +118,7 @@ fn speech_asset() -> Option<(&'static str, &'static str)> {
     {
         Some((
             "windows-x64-vulkan",
-            "cf375bfb105aa46ec982c041cd03826d7ff8aff98e31d2cc5cb103bafa3f30c2",
+            "1859732d6be42b0856af00b8bf1d7b8609a25822f8f7bfb357dd0a5e830e1945",
         ))
     }
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -106,12 +126,12 @@ fn speech_asset() -> Option<(&'static str, &'static str)> {
         Some(if crate::hw::get().vulkan {
             (
                 "linux-x64-vulkan",
-                "5f674b2d7ea2303a75f85f28255b30738c66922c9538e5f45c7eb2ad93265389",
+                "94289d4b6b22e65381cf79b0a40b6e8344a24c3d66d727f507494dff692eda63",
             )
         } else {
             (
                 "linux-x64-cpu",
-                "656efca32843612ef119de566b90fbe0599b9d451b647144cdb102903b2ac7e9",
+                "a73615c7219e5926743d4eea4336ddf067781f3aa94a6595168451b4c0f8c691",
             )
         })
     }
@@ -184,8 +204,9 @@ fn find_exe(dir: &Path) -> Option<PathBuf> {
 }
 
 /// The installed build, if it is the pinned one (`SPEECH_TAG`). Builds from
-/// before v0.22 have no BUILD file and cannot run Haas-ja v1.5, so they count
-/// as not installed and are replaced.
+/// before v0.22 have no BUILD file and cannot run Haas-ja v1.5, and 0.20.0
+/// (v0.22–v0.24) cannot read chibi-asr-v2, so they count as not installed and
+/// are replaced.
 fn server_path(app: &AppHandle) -> Option<PathBuf> {
     server_path_any(app).filter(|_| server_current(app))
 }
@@ -423,7 +444,7 @@ pub fn prewarm(app: &AppHandle) {
         if !is_speech_engine(&settings.stt.engine) {
             return;
         }
-        // an install from before v0.22: swap in the pinned build, whose
+        // an install of another build (before v0.25): swap in the pinned build, whose
         // success path prewarms again
         if server_path(&app).is_none() {
             if server_path_any(&app).is_some() && !SERVER_DOWNLOADING.load(Ordering::SeqCst) {
@@ -725,7 +746,7 @@ fn downloading_model(id: &str) -> bool {
     MODEL_DOWNLOADS.lock().unwrap().iter().any(|m| m == id)
 }
 
-/// One-click setup for engine = haas / haas15 / reazon: server, then the engine's
+/// One-click setup for engine = haas / haas15 / chibi / reazon: server, then the engine's
 /// model, then prewarm. Steps already done are skipped.
 pub async fn quick_setup(app: AppHandle) -> Result<(), String> {
     if server_path(&app).is_none() {
@@ -761,6 +782,8 @@ mod tests {
         assert!(is_speech_engine("haas15"));
         assert!(takes_keywords("haas15"));
         assert!(!takes_keywords("reazon"));
+        assert!(is_speech_engine("chibi"));
+        assert!(!takes_keywords("chibi"));
         assert!(is_speech_engine("reazon"));
         assert!(!is_speech_engine("parakeet"));
         assert!(!is_speech_engine("qwen"));
