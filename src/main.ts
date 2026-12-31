@@ -786,9 +786,13 @@ const ENGINE_CHOICES: EngineChoice[] = [
   // Voice ja, and on a GPU 1.7x / 2x Parakeet's latency.
   // Haas-ja v1.5 (v0.22), estimated from upstream: FLEURS ja CER 5.2% vs
   // v1.0's 6.1%, same speed (speech.cpp v0.20.0's table).
-  { engine: "haas15", name: "Haas-ja v1.5 (speech.cpp)", fit: "stt.fitHaas15", err: 1.5, cpu: 0.5, mb: 684, released: "2026-12-18", est: true, jaOnly: true },
-  { engine: "haas", name: "Haas-ja v1.0 (speech.cpp)", fit: "stt.fitHaas", err: 1.8, cpu: 0.5, mb: 657, released: "2026-10-30", est: true, jaOnly: true },
-  { engine: "reazon", name: "ReazonSpeech v2 (speech.cpp)", fit: "stt.fitReazon", err: 4.5, cpu: 0.6, mb: 662, released: "2024-02-14", est: true, jaOnly: true },
+  { engine: "haas15", name: "Haas-ja v1.5 (speech.cpp)", fit: "stt.fitHaas15", err: 1.5, cpu: 0.5, mb: 686, released: "2026-12-18", est: true, jaOnly: true },
+  // chibi-asr-v2 (v0.25), estimated from upstream's asr-ja-bench v2.0: CER
+  // 6.95% strict vs Haas-ja v1.5 5.11% and Parakeet 7.15%; 25M parameters,
+  // CPU RTFx 75–84 on an Apple M5 (about 0.05 s for a 4 s sentence).
+  { engine: "chibi", name: "chibi-asr-v2 25M (speech.cpp)", fit: "stt.fitChibi", err: 2.0, cpu: 0.1, mb: 62, released: "2026-12-31", est: true, jaOnly: true },
+  { engine: "haas", name: "Haas-ja v1.0 (speech.cpp)", fit: "stt.fitHaas", err: 1.8, cpu: 0.5, mb: 659, released: "2026-10-30", est: true, jaOnly: true },
+  { engine: "reazon", name: "ReazonSpeech v2 (speech.cpp)", fit: "stt.fitReazon", err: 4.5, cpu: 0.6, mb: 664, released: "2024-02-14", est: true, jaOnly: true },
   // Cohere Transcribe 2 (v0.19): measured with Parakeet on a second 8-sentence
   // set (CER 3.0% vs 2.4%; CPU 0.15 / 0.48 s vs 0.33 s) and scaled to
   // Parakeet's row here.
@@ -1575,18 +1579,19 @@ function wireCrispPanel(): void {
 }
 
 // ---------------------------------------------------------------------------
-// stt section: local speech.cpp panel — Haas-ja v1.0 / v1.5 / ReazonSpeech v2 (v0.18, v0.22)
+// stt section: local speech.cpp panel — Haas-ja v1.0 / v1.5 / chibi-asr-v2 / ReazonSpeech v2 (v0.18, v0.22, v0.25)
 // ---------------------------------------------------------------------------
 
 /** Download size of the pinned speech.cpp Vulkan build (`speechcpp::SPEECH_TAG`). */
-const SPEECH_SERVER_MB = 32;
+const SPEECH_SERVER_MB = 34;
 
-function isSpeechEngine(engine: string): engine is "haas" | "haas15" | "reazon" {
-  return engine === "haas" || engine === "haas15" || engine === "reazon";
+function isSpeechEngine(engine: string): engine is "haas" | "haas15" | "chibi" | "reazon" {
+  return engine === "haas" || engine === "haas15" || engine === "chibi" || engine === "reazon";
 }
 
 function speechModelLabel(id: string): string {
   if (id === "reazon") return "ReazonSpeech v2";
+  if (id === "chibi") return "chibi-asr-v2";
   return id === "haas15" ? "Haas-ja v1.5" : "Haas-ja v1.0";
 }
 
@@ -1609,7 +1614,13 @@ function renderSpeechPanel(): void {
     $("speech-accel-hint").textContent = `${t("stt.accelDetected", found)} → ${resolved}`;
   }
   $("speech-model-hint").textContent = t(
-    engine === "reazon" ? "stt.reazonHint" : engine === "haas15" ? "stt.haas15Hint" : "stt.haasHint",
+    engine === "reazon"
+      ? "stt.reazonHint"
+      : engine === "chibi"
+        ? "stt.chibiHint"
+        : engine === "haas15"
+          ? "stt.haas15Hint"
+          : "stt.haasHint",
   );
 
   const host = $("speech-model-list");
